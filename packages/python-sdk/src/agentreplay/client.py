@@ -10,6 +10,7 @@ from typing import overload
 
 from agentreplay.context import normalize_project_id
 from agentreplay.decorators import TraceDecorator, _build_decorator
+from agentreplay.redaction import RedactionConfig, Redactor
 from agentreplay.tracer import Tracer, TraceSink, _SpanContextManager
 from agentreplay_contracts.models import DependencySource, SpanKind
 
@@ -31,6 +32,7 @@ class AgentReplay:
         always_sample_errors: bool = False,
         sink: TraceSink | None = None,
         resource_attributes: Mapping[str, object] | None = None,
+        redaction: RedactionConfig | None = None,
     ) -> None:
         # Never persist or serialize raw API keys into traces/logs; keep digest only for identity.
         self._api_key_sha256: str | None = (
@@ -57,12 +59,18 @@ class AgentReplay:
             always_sample_errors=self.always_sample_errors,
             sink=sink,
             resource_attributes=merged_resources,
+            redaction=redaction,
         )
 
     @property
     def tracer(self) -> Tracer:
         """Return the underlying Tracer instance."""
         return self._tracer
+
+    @property
+    def redactor(self) -> Redactor:
+        """Return the active SDK-side Redactor."""
+        return self._tracer.redactor
 
     @property
     def api_key_fingerprint(self) -> str | None:
@@ -168,6 +176,7 @@ def configure(
     always_sample_errors: bool = False,
     sink: TraceSink | None = None,
     resource_attributes: Mapping[str, object] | None = None,
+    redaction: RedactionConfig | None = None,
 ) -> AgentReplay:
     """Replace the module-level default AgentReplay client used by bare @trace."""
     global _default_client
@@ -181,5 +190,6 @@ def configure(
             always_sample_errors=always_sample_errors,
             sink=sink,
             resource_attributes=resource_attributes,
+            redaction=redaction,
         )
         return _default_client

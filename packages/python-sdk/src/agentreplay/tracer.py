@@ -22,12 +22,12 @@ from agentreplay.context import (
     utc_now_iso,
 )
 from agentreplay.exceptions import ConfigurationError
-from agentreplay.span import Span, _coerce_attribute_value
+from agentreplay.redaction import RedactionConfig, RedactionStats, Redactor
+from agentreplay.span import Span
 from agentreplay_contracts.models import (
     AttributeMap,
     DependencySource,
     ExecutionStatus,
-    RedactionSummary,
     SpanKind,
 )
 from agentreplay_contracts.models import (
@@ -89,9 +89,9 @@ class _ActiveTraceState:
     started_at: str
     sampled: bool
     resource_attributes: AttributeMap
+    redaction_stats: RedactionStats
     open_span_count: int = 0
     has_error: bool = False
-    redacted_count: int = 0
     completed_spans: list[ContractSpan] = field(default_factory=list)
 
 
@@ -202,7 +202,7 @@ class _SpanContextManager:
 
 
 class Tracer:
-    """Manages trace creation, span linking, deterministic sampling, and sink emission."""
+    """Manages trace creation, span linking, redaction, sampling, and sink emission."""
 
     def __init__(
         self,
@@ -212,6 +212,7 @@ class Tracer:
         always_sample_errors: bool = False,
         sink: TraceSink | None = None,
         resource_attributes: Mapping[str, object] | None = None,
+        redaction: RedactionConfig | Redactor | None = None,
     ) -> None:
         if not 0.0 <= sampling_rate <= 1.0:
             msg = f"sampling_rate must be between 0.0 and 1.0 inclusive, got {sampling_rate!r}"
@@ -222,15 +223,27 @@ class Tracer:
         self.always_sample_errors: bool = bool(always_sample_errors)
         self._sink: TraceSink | None = sink
 
+        if isinstance(redaction, Redactor):
+            self._redactor = redaction
+        else:
+            self._redactor = Redactor(redaction)
+
         coerced_resource: AttributeMap = {}
+        self._resource_redaction_stats = RedactionStats()
         if resource_attributes is not None:
             for k, v in resource_attributes.items():
-                coerced_v, _ = _coerce_attribute_value(v)
+                coerced_v, attr_stats = self._redactor.redact_attribute(k, v)
                 coerced_resource[k] = coerced_v
+                self._resource_redaction_stats.merge_from(attr_stats)
         self.resource_attributes: AttributeMap = coerced_resource
 
         self._lock = threading.RLock()
         self._active_traces: dict[str, _ActiveTraceState] = {}
+
+    @property
+    def redactor(self) -> Redactor:
+        """Return the Redactor configured for this Tracer."""
+        return self._redactor
 
     def should_sample(self, trace_id: str) -> bool:
         """Deterministically decide whether a trace_id is sampled in [0.0, 1.0]."""
@@ -312,6 +325,7 @@ class Tracer:
                     started_at=started_at,
                     sampled=sampled,
                     resource_attributes=dict(self.resource_attributes),
+                    redaction_stats=self._resource_redaction_stats.snapshot(),
                 )
                 self._active_traces[trace_id] = state
             state.open_span_count += 1
@@ -333,6 +347,7 @@ class Tracer:
             dependency_source=dependency_source,
             source_span_id=source_span_id,
             is_recording=should_record,
+            redactor=self._redactor,
         )
 
         tokens = enter_span_context(
@@ -352,6 +367,7 @@ class Tracer:
         completed_trace: ContractTrace | None = None
 
         contract_span = span.to_contract_model()
+        span_stats = span.redaction_stats
 
         with self._lock:
             state = self._active_traces.get(span.trace_id)
@@ -360,7 +376,7 @@ class Tracer:
 
             if contract_span.status == ExecutionStatus.ERROR:
                 state.has_error = True
-            state.redacted_count += span.redactions_applied
+            state.redaction_stats.merge_from(span_stats)
 
             if state.sampled or self.always_sample_errors:
                 state.completed_spans.append(contract_span)
@@ -407,7 +423,10 @@ class Tracer:
             state.completed_spans[-1],
         )
         trace_status = ExecutionStatus.ERROR if state.has_error else root_span.status
-        rules = ("sdk_key_and_secret_scrub_v1",) if state.redacted_count > 0 else ()
+        summary = state.redaction_stats.to_redaction_summary(
+            enabled=self._redactor.config.enabled,
+            strategy=self._redactor.strategy_name,
+        )
         return ContractTrace(
             schema_version="1.0",
             trace_id=state.trace_id,
@@ -419,12 +438,7 @@ class Tracer:
             root_span_id=state.root_span_id,
             spans=tuple(state.completed_spans),
             resource_attributes=state.resource_attributes,
-            redaction_summary=RedactionSummary(
-                redacted=True,
-                fields_redacted=state.redacted_count,
-                rules_applied=rules,
-                strategy="sdk_inline_redact_v1",
-            ),
+            redaction_summary=summary,
         )
 
     @staticmethod

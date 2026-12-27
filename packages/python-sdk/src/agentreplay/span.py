@@ -1,31 +1,21 @@
-"""Span handle, JSON/OpenInference coercion, sanitization, and contract export."""
+"""Span handle, OpenInference attribute helpers, redaction hook, and contract export."""
 
 from __future__ import annotations
 
-import math
-import re
 import threading
 import time
 import traceback
 from collections.abc import Mapping
-from dataclasses import asdict, is_dataclass
-from datetime import date, datetime
-from pathlib import Path
 from typing import cast
-from uuid import UUID
-
-from pydantic import BaseModel
 
 from agentreplay.context import generate_uuid7, utc_now_iso
+from agentreplay.redaction import RedactionStats, Redactor
 from agentreplay_contracts.models import (
     AttributeMap,
-    AttributeValue,
     DependencySource,
     ErrorDetail,
     Event,
     ExecutionStatus,
-    JsonScalar,
-    JsonValue,
     PayloadValue,
     ReplayProvenance,
     SpanKind,
@@ -34,121 +24,6 @@ from agentreplay_contracts.models import (
 from agentreplay_contracts.models import (
     Span as ContractSpan,
 )
-
-_REDACTED_MARKER = "[REDACTED]"
-_SENSITIVE_KEY_NAMES = frozenset(
-    {
-        "api_key",
-        "apikey",
-        "x_api_key",
-        "authorization",
-        "auth_token",
-        "access_token",
-        "refresh_token",
-        "id_token",
-        "client_secret",
-        "secret",
-        "secret_key",
-        "password",
-        "passwd",
-        "private_key",
-        "aws_secret_access_key",
-    }
-)
-_SECRET_VALUE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]{8,}"), "Bearer [REDACTED]"),
-    (re.compile(r"\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_\-]{12,}"), "[REDACTED_API_KEY]"),
-    (
-        re.compile(
-            r"(?i)\b(api_key|apikey|authorization|access_token|refresh_token|client_secret|password|secret)\s*([=:])\s*([^\s,'\"&;]+)"
-        ),
-        r"\1\2[REDACTED]",
-    ),
-    (re.compile(r"://([^:/@\s]+):([^/@\s]+)@"), r"://\1:[REDACTED]@"),
-)
-
-
-def _normalize_key(key: str) -> str:
-    return key.strip().lower().replace("-", "_")
-
-
-def sanitize_text(text: str) -> tuple[str, int]:
-    """Scrub common inline credentials/tokens from error messages and stacktraces."""
-    redactions = 0
-    current = text
-    for pattern, replacement in _SECRET_VALUE_PATTERNS:
-        current, count = pattern.subn(replacement, current)
-        redactions += count
-    return current, redactions
-
-
-def _coerce_json_value(value: object, *, _depth: int = 0) -> tuple[JsonValue, int]:
-    """Convert arbitrary Python values to contract-safe JsonValue with secret-key redaction."""
-    if _depth >= 16:
-        return "[MAX_DEPTH_TRUNCATED]", 0
-
-    if value is None or isinstance(value, bool | int):
-        return value, 0
-
-    if isinstance(value, float):
-        if math.isfinite(value):
-            return value, 0
-        return str(value), 0
-
-    if isinstance(value, str):
-        return sanitize_text(value)
-
-    if isinstance(value, UUID | Path):
-        return str(value), 0
-
-    if isinstance(value, datetime | date):
-        return value.isoformat(), 0
-
-    if isinstance(value, bytes):
-        return f"<bytes len={len(value)}>", 0
-
-    if isinstance(value, BaseModel):
-        return _coerce_json_value(value.model_dump(mode="python"), _depth=_depth + 1)
-
-    if is_dataclass(value) and not isinstance(value, type):
-        return _coerce_json_value(asdict(value), _depth=_depth + 1)
-
-    if isinstance(value, Mapping):
-        redactions = 0
-        result: dict[str, JsonValue] = {}
-        for raw_key, raw_val in value.items():
-            key_str = str(raw_key)
-            if _normalize_key(key_str) in _SENSITIVE_KEY_NAMES:
-                result[key_str] = _REDACTED_MARKER
-                redactions += 1
-            else:
-                coerced_val, nested_redactions = _coerce_json_value(raw_val, _depth=_depth + 1)
-                result[key_str] = coerced_val
-                redactions += nested_redactions
-        return result, redactions
-
-    if isinstance(value, list | tuple | set | frozenset):
-        redactions = 0
-        items: list[JsonValue] = []
-        for item in value:
-            coerced_item, nested_redactions = _coerce_json_value(item, _depth=_depth + 1)
-            items.append(coerced_item)
-            redactions += nested_redactions
-        return items, redactions
-
-    return sanitize_text(repr(value))
-
-
-def _coerce_attribute_value(value: object) -> tuple[AttributeValue, int]:
-    """Coerce a value into an OpenTelemetry/OpenInference AttributeValue."""
-    coerced, redactions = _coerce_json_value(value)
-    if isinstance(coerced, list):
-        scalar_list: list[JsonScalar] = [
-            item if isinstance(item, str | int | float | bool) or item is None else str(item)
-            for item in coerced
-        ]
-        return scalar_list, redactions
-    return coerced, redactions
 
 
 def _coerce_span_kind(kind: SpanKind | str) -> SpanKind:
@@ -182,6 +57,7 @@ class Span:
         dependency_source: DependencySource | str = DependencySource.RECORDED,
         source_span_id: str | None = None,
         is_recording: bool = True,
+        redactor: Redactor | None = None,
     ) -> None:
         self._lock = threading.RLock()
         self.span_id: str = span_id
@@ -191,6 +67,7 @@ class Span:
         cleaned_name = name.strip()
         self.name: str = cleaned_name or "unnamed_span"
         self.is_recording: bool = is_recording
+        self._redactor: Redactor = redactor or Redactor()
 
         self._started_at: str = started_at or utc_now_iso()
         self._start_ns: int = time.perf_counter_ns()
@@ -209,7 +86,7 @@ class Span:
         self._output: PayloadValue = None
         self._error: ErrorDetail | None = None
         self._events: list[Event] = []
-        self._redacted_count: int = 0
+        self._redaction_stats = RedactionStats()
 
         dep_src = (
             dependency_source
@@ -260,41 +137,51 @@ class Span:
     @property
     def redactions_applied(self) -> int:
         with self._lock:
-            return self._redacted_count
+            return self._redaction_stats.total_redactions
+
+    @property
+    def redaction_stats(self) -> RedactionStats:
+        with self._lock:
+            return self._redaction_stats.snapshot()
 
     def set_input(self, data: object) -> Span:
-        """Record redacted/coerced span input payload."""
-        coerced, count = _coerce_json_value(data)
+        """Redact and record span input payload before transport/serialization."""
+        coerced, local_stats = self._redactor.redact_with_stats(data, is_payload=True)
         with self._lock:
             self._input = coerced
-            self._redacted_count += count
+            self._redaction_stats.merge_from(local_stats)
         return self
 
     def set_output(self, data: object) -> Span:
-        """Record redacted/coerced span output payload."""
-        coerced, count = _coerce_json_value(data)
+        """Redact and record span output payload before transport/serialization."""
+        coerced, local_stats = self._redactor.redact_with_stats(data, is_payload=True)
         with self._lock:
             self._output = coerced
-            self._redacted_count += count
+            self._redaction_stats.merge_from(local_stats)
         return self
 
     def set_attribute(self, key: str, value: object) -> Span:
-        """Set an OpenTelemetry/OpenInference attribute on the span."""
+        """Redact and set an OpenTelemetry/OpenInference attribute on the span."""
         if not key:
             return self
+        coerced, local_stats = self._redactor.redact_attribute(key, value)
         with self._lock:
-            if _normalize_key(key) in _SENSITIVE_KEY_NAMES:
-                self._attributes[key] = _REDACTED_MARKER
-                self._redacted_count += 1
-                return self
-
-            coerced, count = _coerce_attribute_value(value)
             self._attributes[key] = coerced
-            self._redacted_count += count
+            self._redaction_stats.merge_from(local_stats)
 
-            if key == "llm.provider" and isinstance(coerced, str) and coerced.strip():
+            if (
+                key == "llm.provider"
+                and isinstance(coerced, str)
+                and coerced.strip()
+                and coerced != self._redactor.config.replacement
+            ):
                 self._provider = coerced.strip()
-            elif key == "llm.model_name" and isinstance(coerced, str) and coerced.strip():
+            elif (
+                key == "llm.model_name"
+                and isinstance(coerced, str)
+                and coerced.strip()
+                and coerced != self._redactor.config.replacement
+            ):
                 self._model = coerced.strip()
         return self
 
@@ -331,19 +218,19 @@ class Span:
         payload: object = None,
         attributes: Mapping[str, object] | None = None,
     ) -> Span:
-        """Attach a point-in-time Event validated against the v1.0 Event schema."""
+        """Attach a redacted point-in-time Event validated against the v1.0 Event schema."""
         cleaned_name = name.strip() or "event"
-        coerced_payload, count = _coerce_json_value(payload)
+        coerced_payload, payload_stats = self._redactor.redact_with_stats(
+            payload,
+            is_payload=True,
+        )
         coerced_attrs: AttributeMap = {}
+        combined_stats = payload_stats
         if attributes is not None:
             for k, v in attributes.items():
-                if _normalize_key(k) in _SENSITIVE_KEY_NAMES:
-                    coerced_attrs[k] = _REDACTED_MARKER
-                    count += 1
-                else:
-                    coerced_v, attr_count = _coerce_attribute_value(v)
-                    coerced_attrs[k] = coerced_v
-                    count += attr_count
+                coerced_v, attr_stats = self._redactor.redact_attribute(k, v)
+                coerced_attrs[k] = coerced_v
+                combined_stats.merge_from(attr_stats)
 
         event = Event(
             event_id=generate_uuid7(),
@@ -355,31 +242,33 @@ class Span:
         )
         with self._lock:
             self._events.append(event)
-            self._redacted_count += count
+            self._redaction_stats.merge_from(combined_stats)
         return self
 
     def record_exception(self, exc: BaseException, *, retryable: bool = False) -> Span:
-        """Record exception details and mark the span status as error without suppressing exc."""
+        """Scrub and record exception details without suppressing the exception."""
         exc_type = type(exc).__name__ or "Exception"
         raw_message = str(exc) or exc_type
-        sanitized_message, msg_redactions = sanitize_text(raw_message)
+        formatted_tb = "".join(
+            traceback.format_exception(type(exc), exc, exc.__traceback__)
+        ).strip()
+        raw_tb: str | None = formatted_tb or None
 
-        formatted_tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
-        sanitized_tb: str | None = None
-        tb_redactions = 0
-        if formatted_tb.strip():
-            sanitized_tb, tb_redactions = sanitize_text(formatted_tb.strip())
-
+        (clean_type, clean_msg, clean_tb), err_stats = self._redactor.redact_error(
+            exc_type,
+            raw_message,
+            raw_tb,
+        )
         detail = ErrorDetail(
-            type=exc_type,
-            message=sanitized_message,
-            stacktrace=sanitized_tb,
+            type=clean_type or exc_type,
+            message=clean_msg or exc_type,
+            stacktrace=clean_tb,
             retryable=retryable,
         )
         with self._lock:
             self._error = detail
             self._status = ExecutionStatus.ERROR
-            self._redacted_count += msg_redactions + tb_redactions
+            self._redaction_stats.merge_from(err_stats)
         return self
 
     def end(self, status: ExecutionStatus | str | None = None) -> Span:

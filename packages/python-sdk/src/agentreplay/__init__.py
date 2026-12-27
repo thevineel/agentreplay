@@ -8,8 +8,9 @@ from agentreplay.context import (
     get_span_stack,
     get_trace_context,
 )
-from agentreplay.decorators import trace
+from agentreplay.decorators import TraceDecorator, trace
 from agentreplay.exceptions import AgentReplayError, ConfigurationError
+from agentreplay.redaction import RedactionConfig, RedactionStats, Redactor
 from agentreplay.span import Span
 from agentreplay.tracer import InMemoryTraceSink, Tracer, TraceSink
 from agentreplay_contracts.models import DependencySource, ExecutionStatus, SpanKind
@@ -21,9 +22,13 @@ __all__ = [
     "DependencySource",
     "ExecutionStatus",
     "InMemoryTraceSink",
+    "RedactionConfig",
+    "RedactionStats",
+    "Redactor",
     "Span",
     "SpanKind",
     "TraceContext",
+    "TraceDecorator",
     "TraceSink",
     "Tracer",
     "configure",
