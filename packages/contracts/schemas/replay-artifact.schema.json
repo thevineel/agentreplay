@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentreplay.dev/schemas/1.0/replay-artifact.schema.json",
+  "title": "AgentReplay Portable Replay Artifact (.agentreplay.json)",
+  "description": "Portable, sanitized replay bundle containing source trace, checksummed inline artifacts, and dependency manifest.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "bundle_id",
+    "exported_at",
+    "bundle_sha256",
+    "redacted",
+    "source_trace",
+    "inline_artifacts",
+    "dependency_manifest"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/SchemaVersion"
+    },
+    "bundle_id": {
+      "$ref": "common.schema.json#/$defs/UUID"
+    },
+    "exported_at": {
+      "$ref": "common.schema.json#/$defs/TimestampUTC"
+    },
+    "bundle_sha256": {
+      "$ref": "common.schema.json#/$defs/SHA256Hex"
+    },
+    "redacted": {
+      "type": "boolean",
+      "description": "Indicates whether sensitive fields across the bundle were redacted prior to export."
+    },
+    "source_trace": {
+      "$ref": "trace.schema.json"
+    },
+    "inline_artifacts": {
+      "type": "object",
+      "description": "Map of artifact_id (UUID) to bundled payload and SHA-256 checksum.",
+      "propertyNames": {
+        "$ref": "common.schema.json#/$defs/UUID"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/InlineArtifactEntry"
+      }
+    },
+    "dependency_manifest": {
+      "type": "array",
+      "description": "Ordered manifest of external/recorded dependencies required for deterministic replay.",
+      "items": {
+        "$ref": "#/$defs/DependencyManifestItem"
+      }
+    }
+  },
+  "$defs": {
+    "InlineArtifactEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["content_type", "sha256_checksum", "size_bytes", "redacted", "payload"],
+      "properties": {
+        "content_type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256_checksum": {
+          "$ref": "common.schema.json#/$defs/SHA256Hex"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "redacted": {
+          "type": "boolean"
+        },
+        "payload": {
+          "$ref": "common.schema.json#/$defs/JsonValue"
+        }
+      }
+    },
+    "DependencyManifestItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "span_id",
+        "span_name",
+        "kind",
+        "dependency_source",
+        "artifact_id",
+        "external_target",
+        "side_effect_tags",
+        "cache_key"
+      ],
+      "properties": {
+        "span_id": {
+          "$ref": "common.schema.json#/$defs/UUID"
+        },
+        "span_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "$ref": "common.schema.json#/$defs/SpanKind"
+        },
+        "dependency_source": {
+          "$ref": "common.schema.json#/$defs/DependencySource"
+        },
+        "artifact_id": {
+          "anyOf": [
+            { "$ref": "common.schema.json#/$defs/UUID" },
+            { "type": "null" }
+          ]
+        },
+        "external_target": {
+          "type": ["string", "null"],
+          "minLength": 1
+        },
+        "side_effect_tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        },
+        "cache_key": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentreplay.dev/schemas/1.0/span.schema.json",
+  "title": "AgentReplay Span",
+  "description": "Single OpenTelemetry/OpenInference-aligned execution span with replay provenance.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "span_id",
+    "trace_id",
+    "parent_span_id",
+    "kind",
+    "name",
+    "status",
+    "started_at",
+    "ended_at",
+    "duration_ms",
+    "attributes",
+    "provider",
+    "model",
+    "usage",
+    "input",
+    "output",
+    "error",
+    "events",
+    "replay_provenance"
+  ],
+  "properties": {
+    "span_id": {
+      "$ref": "common.schema.json#/$defs/UUID"
+    },
+    "trace_id": {
+      "$ref": "common.schema.json#/$defs/UUID"
+    },
+    "parent_span_id": {
+      "anyOf": [
+        { "$ref": "common.schema.json#/$defs/UUID" },
+        { "type": "null" }
+      ]
+    },
+    "kind": {
+      "$ref": "common.schema.json#/$defs/SpanKind"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "$ref": "common.schema.json#/$defs/ExecutionStatus"
+    },
+    "started_at": {
+      "$ref": "common.schema.json#/$defs/TimestampUTC"
+    },
+    "ended_at": {
+      "anyOf": [
+        { "$ref": "common.schema.json#/$defs/TimestampUTC" },
+        { "type": "null" }
+      ]
+    },
+    "duration_ms": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "attributes": {
+      "$ref": "common.schema.json#/$defs/AttributeMap",
+      "description": "OpenInference-aligned attributes (e.g., openinference.span.kind, llm.provider, llm.model_name, tool.name)."
+    },
+    "provider": {
+      "type": ["string", "null"],
+      "minLength": 1
+    },
+    "model": {
+      "type": ["string", "null"],
+      "minLength": 1
+    },
+    "usage": {
+      "anyOf": [
+        { "$ref": "common.schema.json#/$defs/TokenUsage" },
+        { "type": "null" }
+      ]
+    },
+    "input": {
+      "$ref": "common.schema.json#/$defs/PayloadValue"
+    },
+    "output": {
+      "$ref": "common.schema.json#/$defs/PayloadValue"
+    },
+    "error": {
+      "anyOf": [
+        { "$ref": "common.schema.json#/$defs/ErrorDetail" },
+        { "type": "null" }
+      ]
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "event.schema.json"
+      }
+    },
+    "replay_provenance": {
+      "$ref": "common.schema.json#/$defs/ReplayProvenance"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": { "const": "error" }
+        },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": {
+          "error": { "$ref": "common.schema.json#/$defs/ErrorDetail" }
+        }
+      }
+    }
+  ]
+}

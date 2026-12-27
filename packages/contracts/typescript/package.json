@@ -1,0 +1,31 @@
+{
+  "name": "@agentreplay/contracts",
+  "version": "1.0.0",
+  "description": "Single-source-of-truth Zod schemas, inferred TypeScript types, and Ajv Draft 2020-12 validator for AgentReplay v1.0 contracts.",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "validate": "tsx src/validate.ts",
+    "test": "npm run typecheck && npm run validate"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

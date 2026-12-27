@@ -1,0 +1,195 @@
+{
+  "schema_version": "1.0",
+  "trace_id": "01940f2a-3333-7000-8000-000000000003",
+  "project_id": "01940f2a-1111-7000-8000-000000000001",
+  "session_id": "01940f2a-2222-7000-8000-000000000002",
+  "status": "error",
+  "started_at": "2026-12-27T06:10:00.000Z",
+  "ended_at": "2026-12-27T06:10:06.480Z",
+  "root_span_id": "01940f2a-4444-7000-8000-000000000010",
+  "resource_attributes": {
+    "service.name": "support-agent-service",
+    "service.version": "1.4.2",
+    "deployment.environment": "local",
+    "agentreplay.sdk.language": "python"
+  },
+  "redaction_summary": {
+    "redacted": true,
+    "fields_redacted": 2,
+    "rules_applied": [
+      "email_mask",
+      "api_key_strip"
+    ],
+    "strategy": "mask_placeholder_v1"
+  },
+  "spans": [
+    {
+      "span_id": "01940f2a-4444-7000-8000-000000000010",
+      "trace_id": "01940f2a-3333-7000-8000-000000000003",
+      "parent_span_id": null,
+      "kind": "agent",
+      "name": "customer_support_agent",
+      "status": "error",
+      "started_at": "2026-12-27T06:10:00.000Z",
+      "ended_at": "2026-12-27T06:10:06.480Z",
+      "duration_ms": 6480.0,
+      "attributes": {
+        "openinference.span.kind": "AGENT",
+        "session.id": "01940f2a-2222-7000-8000-000000000002",
+        "user.id": "usr_redacted_9f2a",
+        "input.mime_type": "application/json",
+        "output.mime_type": "application/json"
+      },
+      "provider": null,
+      "model": null,
+      "usage": null,
+      "input": {
+        "ticket_id": "TKT-49201",
+        "query": "Where is my refund for order #ORD-88412? My email is [REDACTED_EMAIL]."
+      },
+      "output": null,
+      "error": {
+        "type": "ToolExecutionError",
+        "message": "Downstream tool 'search_customer' timed out after 5000ms",
+        "stacktrace": "Traceback (most recent call last):\n  File \"agent/runner.py\", line 88, in run\n    return await self.tools.search_customer(order_id=\"ORD-88412\")\nTimeoutError: CRM upstream did not respond within 5000ms",
+        "retryable": true
+      },
+      "events": [
+        {
+          "event_id": "01940f2a-5555-7000-8000-000000000101",
+          "span_id": "01940f2a-4444-7000-8000-000000000010",
+          "event_type": "agent.started",
+          "timestamp": "2026-12-27T06:10:00.010Z",
+          "payload": {
+            "ticket_id": "TKT-49201",
+            "workflow": "billing_refund"
+          }
+        }
+      ],
+      "replay_provenance": {
+        "dependency_source": "recorded",
+        "source_span_id": null
+      }
+    },
+    {
+      "span_id": "01940f2a-4444-7000-8000-000000000020",
+      "trace_id": "01940f2a-3333-7000-8000-000000000003",
+      "parent_span_id": "01940f2a-4444-7000-8000-000000000010",
+      "kind": "llm",
+      "name": "generate_response",
+      "status": "ok",
+      "started_at": "2026-12-27T06:10:00.120Z",
+      "ended_at": "2026-12-27T06:10:01.390Z",
+      "duration_ms": 1270.0,
+      "attributes": {
+        "openinference.span.kind": "LLM",
+        "llm.provider": "openai",
+        "llm.model_name": "gpt-4.1-mini",
+        "llm.token_count.prompt": 412,
+        "llm.token_count.completion": 58,
+        "llm.token_count.total": 470,
+        "llm.invocation_parameters": {
+          "temperature": 0.2,
+          "max_tokens": 512
+        }
+      },
+      "provider": "openai",
+      "model": "gpt-4.1-mini",
+      "usage": {
+        "input_tokens": 412,
+        "output_tokens": 58,
+        "total_tokens": 470,
+        "estimated_cost_usd": 0.000258
+      },
+      "input": {
+        "artifact_id": "550e8400-e29b-41d4-a716-446655440001",
+        "object_key": "tenants/01940f2a-1111-7000-8000-000000000001/artifacts/550e8400-e29b-41d4-a716-446655440001.json",
+        "content_type": "application/json",
+        "sha256_checksum": "19a45511cb2b14e03e186929f32ea1202fff26d84d260d6726a6237165c1ca82",
+        "size_bytes": 264,
+        "redacted": true
+      },
+      "output": {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "call_01",
+            "name": "search_customer",
+            "arguments": {
+              "order_id": "ORD-88412",
+              "email": "[REDACTED_EMAIL]"
+            }
+          }
+        ]
+      },
+      "error": null,
+      "events": [
+        {
+          "event_id": "01940f2a-5555-7000-8000-000000000102",
+          "span_id": "01940f2a-4444-7000-8000-000000000020",
+          "event_type": "llm.tool_call_requested",
+          "timestamp": "2026-12-27T06:10:01.385Z",
+          "payload": {
+            "tool": "search_customer",
+            "call_id": "call_01"
+          }
+        }
+      ],
+      "replay_provenance": {
+        "dependency_source": "recorded",
+        "source_span_id": null
+      }
+    },
+    {
+      "span_id": "01940f2a-4444-7000-8000-000000000030",
+      "trace_id": "01940f2a-3333-7000-8000-000000000003",
+      "parent_span_id": "01940f2a-4444-7000-8000-000000000010",
+      "kind": "tool",
+      "name": "search_customer",
+      "status": "error",
+      "started_at": "2026-12-27T06:10:01.420Z",
+      "ended_at": "2026-12-27T06:10:06.425Z",
+      "duration_ms": 5005.0,
+      "attributes": {
+        "openinference.span.kind": "TOOL",
+        "tool.name": "search_customer",
+        "tool.parameters": "{\"order_id\":\"ORD-88412\",\"email\":\"[REDACTED_EMAIL]\"}",
+        "agentreplay.side_effect_tags": [],
+        "agentreplay.external_target": "https://crm.internal.example/v2/customers/search"
+      },
+      "provider": "internal-crm",
+      "model": null,
+      "usage": null,
+      "input": {
+        "order_id": "ORD-88412",
+        "email": "[REDACTED_EMAIL]",
+        "headers": {
+          "Authorization": "[REDACTED_API_KEY]"
+        }
+      },
+      "output": null,
+      "error": {
+        "type": "TimeoutError",
+        "message": "CRM upstream did not respond within 5000ms",
+        "stacktrace": "Traceback (most recent call last):\n  File \"tools/crm.py\", line 44, in search_customer\n    resp = await client.post(url, json=payload, timeout=5.0)\nTimeoutError: CRM upstream did not respond within 5000ms",
+        "retryable": true
+      },
+      "events": [
+        {
+          "event_id": "01940f2a-5555-7000-8000-000000000103",
+          "span_id": "01940f2a-4444-7000-8000-000000000030",
+          "event_type": "tool.timeout",
+          "timestamp": "2026-12-27T06:10:06.422Z",
+          "payload": {
+            "timeout_ms": 5000,
+            "endpoint": "https://crm.internal.example/v2/customers/search"
+          }
+        }
+      ],
+      "replay_provenance": {
+        "dependency_source": "recorded",
+        "source_span_id": null
+      }
+    }
+  ]
+}

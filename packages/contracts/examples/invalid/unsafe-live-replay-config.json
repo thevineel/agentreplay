@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0",
+  "mode": "live",
+  "span_overrides": {
+    "search_customer": {
+      "dependency_source": "live"
+    }
+  },
+  "safety_policy": {
+    "allow_live_side_effects": true,
+    "approved_live_tools": [],
+    "blocked_side_effect_tags": []
+  }
+}

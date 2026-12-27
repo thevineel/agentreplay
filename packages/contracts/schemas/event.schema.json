@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentreplay.dev/schemas/1.0/event.schema.json",
+  "title": "AgentReplay Event",
+  "description": "Point-in-time execution event attached to a span.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "span_id", "event_type", "timestamp", "payload"],
+  "properties": {
+    "event_id": {
+      "$ref": "common.schema.json#/$defs/UUID"
+    },
+    "span_id": {
+      "$ref": "common.schema.json#/$defs/UUID"
+    },
+    "event_type": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Event name/type (e.g., llm.request, tool.call, tool.timeout, guardrail.triggered)."
+    },
+    "timestamp": {
+      "$ref": "common.schema.json#/$defs/TimestampUTC"
+    },
+    "payload": {
+      "$ref": "common.schema.json#/$defs/PayloadValue"
+    },
+    "attributes": {
+      "$ref": "common.schema.json#/$defs/AttributeMap"
+    }
+  }
+}

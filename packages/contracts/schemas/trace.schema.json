@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentreplay.dev/schemas/1.0/trace.schema.json",
+  "title": "AgentReplay Trace",
+  "description": "Complete multi-span execution trace with tenant/project scoping and redaction metadata.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "trace_id",
+    "project_id",
+    "session_id",
+    "status",
+    "started_at",
+    "ended_at",
+    "root_span_id",
+    "spans",
+    "resource_attributes",
+    "redaction_summary"
+  ],
+  "properties": {
+    "schema_version": {
+      "$ref": "common.schema.json#/$defs/SchemaVersion"
+    },
+    "trace_id": {
+      "$ref": "common.schema.json#/$defs/UUID"
+    },
+    "project_id": {
+      "$ref": "common.schema.json#/$defs/UUID"
+    },
+    "session_id": {
+      "anyOf": [
+        { "$ref": "common.schema.json#/$defs/UUID" },
+        { "type": "null" }
+      ]
+    },
+    "status": {
+      "$ref": "common.schema.json#/$defs/ExecutionStatus"
+    },
+    "started_at": {
+      "$ref": "common.schema.json#/$defs/TimestampUTC"
+    },
+    "ended_at": {
+      "anyOf": [
+        { "$ref": "common.schema.json#/$defs/TimestampUTC" },
+        { "type": "null" }
+      ]
+    },
+    "root_span_id": {
+      "$ref": "common.schema.json#/$defs/UUID"
+    },
+    "spans": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "span.schema.json"
+      }
+    },
+    "resource_attributes": {
+      "$ref": "common.schema.json#/$defs/AttributeMap",
+      "description": "OpenTelemetry Resource attributes (e.g., service.name, service.version, deployment.environment)."
+    },
+    "redaction_summary": {
+      "$ref": "common.schema.json#/$defs/RedactionSummary"
+    }
+  }
+}

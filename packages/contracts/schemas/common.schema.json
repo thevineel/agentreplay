@@ -1,0 +1,222 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentreplay.dev/schemas/1.0/common.schema.json",
+  "title": "AgentReplay Common Definitions",
+  "description": "Shared primitive types, enums, and value objects for AgentReplay contracts v1.0, aligned with OpenTelemetry and OpenInference semantic conventions.",
+  "$defs": {
+    "SchemaVersion": {
+      "type": "string",
+      "const": "1.0",
+      "description": "Locked semantic schema version for all AgentReplay v1.0 contracts."
+    },
+    "UUID": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[47][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+      "description": "UUIDv4 or UUIDv7 identifier string."
+    },
+    "TimestampUTC": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(\\.\\d{1,9})?(Z|[+-]([01]\\d|2[0-3]):[0-5]\\d)$",
+      "description": "ISO-8601 UTC timestamp ending in Z or an explicit timezone offset."
+    },
+    "SHA256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Lowercase hexadecimal SHA-256 digest (64 characters)."
+    },
+    "SpanKind": {
+      "type": "string",
+      "enum": ["agent", "llm", "tool", "retriever", "embedding", "chain"],
+      "description": "Execution span kind aligned with OpenInference semantic conventions (openinference.span.kind)."
+    },
+    "ExecutionStatus": {
+      "type": "string",
+      "enum": ["ok", "error", "unset", "cancelled"],
+      "description": "Terminal or current execution status aligned with OpenTelemetry SpanStatusCode plus cancellation."
+    },
+    "DependencySource": {
+      "type": "string",
+      "enum": ["recorded", "mocked", "live"],
+      "description": "Provenance of a dependency output during capture or replay."
+    },
+    "ErrorDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "message", "retryable"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exception or error class name (e.g., TimeoutError)."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human-readable, redacted error message."
+        },
+        "stacktrace": {
+          "type": ["string", "null"],
+          "description": "Optional redacted stacktrace string."
+        },
+        "retryable": {
+          "type": "boolean",
+          "description": "Whether the operation is safe and expected to be retryable."
+        }
+      }
+    },
+    "TokenUsage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["input_tokens", "output_tokens", "total_tokens"],
+      "properties": {
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Prompt/input token count (llm.token_count.prompt)."
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Completion/output token count (llm.token_count.completion)."
+        },
+        "total_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Total token count (llm.token_count.total)."
+        },
+        "estimated_cost_usd": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "description": "Estimated USD cost for the model invocation."
+        }
+      }
+    },
+    "ArtifactRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_id",
+        "object_key",
+        "content_type",
+        "sha256_checksum",
+        "size_bytes",
+        "redacted"
+      ],
+      "properties": {
+        "artifact_id": {
+          "$ref": "#/$defs/UUID"
+        },
+        "object_key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Tenant-scoped object storage key (e.g., tenants/<id>/artifacts/<artifact_id>.json)."
+        },
+        "content_type": {
+          "type": "string",
+          "minLength": 1,
+          "description": "MIME type of the stored payload (e.g., application/json)."
+        },
+        "sha256_checksum": {
+          "$ref": "#/$defs/SHA256Hex"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Byte length of the stored object."
+        },
+        "redacted": {
+          "type": "boolean",
+          "description": "Whether SDK-side redaction was applied prior to storage."
+        }
+      }
+    },
+    "ReplayProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dependency_source", "source_span_id"],
+      "properties": {
+        "dependency_source": {
+          "$ref": "#/$defs/DependencySource"
+        },
+        "source_span_id": {
+          "anyOf": [
+            { "$ref": "#/$defs/UUID" },
+            { "type": "null" }
+          ],
+          "description": "Originating recorded span ID when replayed or derived from a prior capture."
+        }
+      }
+    },
+    "RedactionSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["redacted", "fields_redacted", "rules_applied"],
+      "properties": {
+        "redacted": {
+          "type": "boolean",
+          "description": "True if the SDK redaction pipeline ran before transport."
+        },
+        "fields_redacted": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Count of fields masked or stripped during redaction."
+        },
+        "rules_applied": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "description": "Names of redaction rules executed."
+        },
+        "strategy": {
+          "type": ["string", "null"],
+          "description": "Redaction strategy identifier (e.g., mask_hash_v1)."
+        }
+      }
+    },
+    "JsonValue": {
+      "description": "Arbitrary valid JSON value.",
+      "anyOf": [
+        { "type": "object" },
+        { "type": "array" },
+        { "type": "string" },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" }
+      ]
+    },
+    "PayloadValue": {
+      "description": "Inline JSON value or an external ArtifactRef pointer.",
+      "anyOf": [
+        { "$ref": "#/$defs/ArtifactRef" },
+        { "$ref": "#/$defs/JsonValue" }
+      ]
+    },
+    "AttributeValue": {
+      "description": "OpenTelemetry/OpenInference-compatible attribute value.",
+      "anyOf": [
+        { "type": "string" },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" },
+        {
+          "type": "array",
+          "items": {
+            "type": ["string", "number", "boolean", "null"]
+          }
+        },
+        { "type": "object" }
+      ]
+    },
+    "AttributeMap": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/AttributeValue"
+      }
+    }
+  }
+}

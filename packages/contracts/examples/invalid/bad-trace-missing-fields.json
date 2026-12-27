@@ -1,0 +1,6 @@
+{
+  "schema_version": "2.0",
+  "trace_id": "not-a-valid-uuid",
+  "status": "pending",
+  "started_at": "2026-12-27 06:10:00"
+}

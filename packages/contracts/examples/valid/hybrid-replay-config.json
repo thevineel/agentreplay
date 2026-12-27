@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0",
+  "mode": "hybrid",
+  "span_overrides": {
+    "search_customer": {
+      "dependency_source": "mocked",
+      "mock_payload": {
+        "customer_id": "cust_88412",
+        "order_id": "ORD-88412",
+        "refund_status": "processing",
+        "expected_eta_days": 3
+      },
+      "reason": "Replace timed-out CRM call with deterministic fixture to verify agent recovery."
+    },
+    "generate_response": {
+      "dependency_source": "live",
+      "reason": "Re-evaluate updated prompt response live under strict token and cost caps."
+    }
+  },
+  "safety_policy": {
+    "allow_live_side_effects": false,
+    "approved_live_tools": [],
+    "blocked_side_effect_tags": [
+      "payment",
+      "email",
+      "delete",
+      "write_external"
+    ],
+    "max_duration_ms": 15000,
+    "max_tokens": 2000,
+    "max_cost_usd": 0.05
+  }
+}

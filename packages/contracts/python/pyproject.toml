@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentreplay-contracts"
+version = "1.0.0"
+description = "Single-source-of-truth Pydantic v2 models and JSON Schema Draft 2020-12 validators for AgentReplay v1.0 contracts."
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = [
+  "pydantic>=2.7",
+  "jsonschema>=4.22",
+  "referencing>=0.35",
+]
+
+[project.scripts]
+agentreplay-validate-contracts = "agentreplay_contracts.validator:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentreplay_contracts"]
