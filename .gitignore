@@ -1,0 +1,61 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+.eggs/
+.hypothesis/
+
+# Node / TypeScript / Next.js
+node_modules/
+.pnpm-store/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.eslintcache
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# AgentReplay local runtime state
+.agentreplay/
+
+# Docker volumes & local data persistence
+*.volume/
+infrastructure/compose/data/
+pgdata/
+redis_data/
+minio_data/
+
+# IDE & OS
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Downloaded archives & temporary drops
+*.zip
