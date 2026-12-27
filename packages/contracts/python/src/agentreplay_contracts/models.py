@@ -187,7 +187,7 @@ class Event(_ContractModel):
     event_type: NonEmptyStr
     timestamp: TimestampUTCStr
     payload: PayloadValue
-    attributes: AttributeMap | None = None
+    attributes: AttributeMap = Field(default_factory=dict)
 
 
 class Span(_ContractModel):

@@ -1,5 +1,5 @@
 [project]
-name = "agentreplay"
+name = "agentreplay-workspace"
 version = "0.1.0"
 description = "Open-source AI-agent observability and deterministic replay platform"
 readme = "AGENTS.md"
@@ -9,6 +9,7 @@ dependencies = []
 
 [dependency-groups]
 dev = [
+  "agentreplay",
   "agentreplay-contracts",
   "ruff>=0.9.0",
   "mypy>=1.14.0",
@@ -22,13 +23,14 @@ dev = [
 package = false
 
 [tool.uv.sources]
+agentreplay = { workspace = true }
 agentreplay-contracts = { workspace = true }
 
 [tool.uv.workspace]
 # Uncomment each member once its sub-package defines a pyproject.toml:
 members = [
   "packages/contracts/python",
-  # "packages/python-sdk",
+  "packages/python-sdk",
   # "packages/replay-engine",
   # "apps/api",
   # "apps/worker",
@@ -61,6 +63,8 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "ANN"]
+"packages/*/tests/**" = ["S101", "ANN"]
+"apps/*/tests/**" = ["S101", "ANN"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["agentreplay", "agentreplay_contracts"]
@@ -92,6 +96,6 @@ exclude = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["tests"]
+testpaths = ["tests", "packages/python-sdk/tests"]
 addopts = "-ra --strict-markers --strict-config"
 filterwarnings = ["error"]
