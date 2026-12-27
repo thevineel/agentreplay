@@ -1,0 +1,92 @@
+name: agentreplay
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: agentreplay-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-agentreplay}
+      POSTGRES_USER: ${POSTGRES_USER:-agentreplay}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agentreplay_local_dev}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-agentreplay} -d $${POSTGRES_DB:-agentreplay}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  redis:
+    image: redis:7-alpine
+    container_name: agentreplay-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+
+  minio:
+    image: bitnamilegacy/minio:latest
+    container_name: agentreplay-minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-agentreplay}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-agentreplay_local_dev}
+      MINIO_API_PORT_NUMBER: 9000
+      MINIO_CONSOLE_PORT_NUMBER: 9001
+      MINIO_BROWSER: "on"
+      MINIO_SKIP_CLIENT: "yes"
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/bitnami/minio/data
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  minio-init:
+    image: bitnamilegacy/minio-client:latest
+    container_name: agentreplay-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-agentreplay}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-agentreplay_local_dev}
+      S3_BUCKET: ${S3_BUCKET:-agentreplay-artifacts}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        attempt=0
+        until mc --config-dir /tmp/.mc alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}" >/dev/null 2>&1; do
+          attempt=$$((attempt + 1))
+          if [ "$$attempt" -ge 15 ]; then
+            echo "Timed out waiting for MinIO API at http://minio:9000" >&2
+            exit 1
+          fi
+          sleep 1
+        done
+        mc --config-dir /tmp/.mc mb --ignore-existing "local/$${S3_BUCKET}"
+        mc --config-dir /tmp/.mc ls local
+    restart: "no"
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:

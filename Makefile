@@ -1,41 +1,50 @@
-COMPOSE_FILE := infrastructure/compose/docker-compose.yml
-
-.PHONY: up down lint typecheck test
+.PHONY: up down logs lint lint-python lint-ts typecheck typecheck-python typecheck-ts test test-python test-ts
 
 up:
-	@if [ -f "$(COMPOSE_FILE)" ]; then \
-		docker compose -f "$(COMPOSE_FILE)" up -d; \
-	else \
-		echo "Compose file not found at $(COMPOSE_FILE). Add it before running 'make up'."; \
-	fi
+	docker compose up -d
 
 down:
-	@if [ -f "$(COMPOSE_FILE)" ]; then \
-		docker compose -f "$(COMPOSE_FILE)" down; \
-	else \
-		echo "Compose file not found at $(COMPOSE_FILE). Nothing to stop."; \
-	fi
+	docker compose down
 
-lint:
-	@if [ -n "$$(find apps packages backend examples tests -name '*.py' -print -quit 2>/dev/null)" ]; then \
-		uv run ruff check . && uv run ruff format --check .; \
-	else \
-		echo "No Python source files found yet; skipping ruff."; \
-	fi
+logs:
+	docker compose logs -f
+
+lint: lint-python lint-ts
+
+lint-python:
+	uv run ruff check .
+	uv run ruff format --check .
+
+lint-ts:
 	pnpm run lint
 
-typecheck:
-	@if [ -n "$$(find apps packages backend examples tests -name '*.py' -print -quit 2>/dev/null)" ]; then \
-		uv run mypy apps packages backend tests; \
+typecheck: typecheck-python typecheck-ts
+
+typecheck-python:
+	@py_targets=""; \
+	for dir in packages/contracts/python/src packages/python-sdk/src packages/replay-engine/src apps/api/src apps/worker/src backend tests; do \
+		if [ -d "$$dir" ] && [ -n "$$(find "$$dir" -name '*.py' -print -quit 2>/dev/null)" ]; then \
+			py_targets="$$py_targets $$dir"; \
+		fi; \
+	done; \
+	if [ -n "$$py_targets" ]; then \
+		uv run mypy $$py_targets; \
 	else \
-		echo "No Python source files found yet; skipping mypy."; \
+		echo "No Python targets found; skipping mypy."; \
 	fi
+
+typecheck-ts:
 	pnpm run typecheck
 
-test:
+test: test-python test-ts
+
+test-python:
+	uv run agentreplay-validate-contracts
 	@if [ -n "$$(find tests -name '*.py' -print -quit 2>/dev/null)" ]; then \
 		uv run pytest; \
 	else \
-		echo "No Python tests found yet; skipping pytest."; \
+		echo "No pytest files in tests/ yet; skipping pytest."; \
 	fi
+
+test-ts:
 	pnpm run test

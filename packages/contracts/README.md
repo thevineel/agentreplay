@@ -58,20 +58,24 @@ packages/contracts/
 
 ## Running the Validators
 
-### Python (`jsonschema` Draft 2020-12 + Pydantic v2)
+### From Monorepo Root (Recommended)
 
 ```bash
-uv run --no-project --with-editable packages/contracts/python agentreplay-validate-contracts
+uv sync
+pnpm install
+make test
 ```
 
-### TypeScript (`Ajv 2020-12` + `Zod` + `tsc`)
+### Python Only (`jsonschema` Draft 2020-12 + Pydantic v2)
 
 ```bash
-cd packages/contracts/typescript
-pnpm install --ignore-workspace
-pnpm run test
+uv run agentreplay-validate-contracts
 ```
 
-> If `pnpm` v12 pauses on `ERR_PNPM_IGNORED_BUILDS` for `esbuild`, `tsx` works with its prebuilt binary directly (`pnpm run test`), or run `pnpm approve-builds`.
+### TypeScript Only (`Ajv 2020-12` + `Zod` + `tsc`)
 
-Both commands validate every fixture under `examples/valid/` (must pass) and `examples/invalid/` (must fail), exiting non-zero on any mismatch.
+```bash
+pnpm --filter @agentreplay/contracts test
+```
+
+Both validators inspect every fixture under `examples/valid/` (must pass) and `examples/invalid/` (must fail), exiting non-zero on any mismatch.

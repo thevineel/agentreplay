@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { Ajv2020, type AnySchemaObject, type ValidateFunction } from "ajv/dist/2020.js";
 import addFormatsModule from "ajv-formats";
-import type { ZodTypeAny } from "zod";
+import type { ZodType } from "zod";
 
 import {
   EventSchema,
@@ -21,7 +21,7 @@ const CONTRACTS_ROOT = path.resolve(CURRENT_DIR, "../..");
 const SCHEMAS_DIR = path.join(CONTRACTS_ROOT, "schemas");
 const EXAMPLES_DIR = path.join(CONTRACTS_ROOT, "examples");
 
-const SCHEMA_ZOD_MAP: Record<string, ZodTypeAny> = {
+const SCHEMA_ZOD_MAP: Record<string, ZodType> = {
   "event.schema.json": EventSchema,
   "span.schema.json": SpanSchema,
   "trace.schema.json": TraceSchema,

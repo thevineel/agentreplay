@@ -49,7 +49,7 @@ function uniqueNonEmptyStrings(schemaDescription: string) {
         const item = items[i]!;
         if (seen.has(item)) {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: "custom",
             path: [i],
             message: `Duplicate entry not allowed: ${JSON.stringify(item)}`,
           });
@@ -204,7 +204,7 @@ export const SpanSchema = z
   .superRefine((span, ctx) => {
     if (span.status === "error" && span.error === null) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["error"],
         message: "Spans with status='error' must provide a non-null 'error' ErrorDetail.",
       });
@@ -237,7 +237,7 @@ export const SpanOverrideSchema = z
   .superRefine((override, ctx) => {
     if (override.dependency_source === "mocked" && override.mock_payload === undefined) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["mock_payload"],
         message: "SpanOverride with dependency_source='mocked' must provide 'mock_payload'.",
       });
@@ -271,7 +271,7 @@ export const ReplayConfigSchema = z
     if (config.mode === "recorded") {
       if (config.safety_policy.allow_live_side_effects) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: ["safety_policy", "allow_live_side_effects"],
           message: "mode='recorded' forbids safety_policy.allow_live_side_effects=true.",
         });
@@ -279,7 +279,7 @@ export const ReplayConfigSchema = z
       for (const [key, override] of Object.entries(config.span_overrides)) {
         if (override.dependency_source === "live") {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: "custom",
             path: ["span_overrides", key, "dependency_source"],
             message: `mode='recorded' forbids live override for '${key}'; use 'recorded' or 'mocked'.`,
           });
@@ -293,7 +293,7 @@ export const ReplayConfigSchema = z
         config.safety_policy.max_duration_ms === null
       ) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: ["safety_policy", "max_duration_ms"],
           message: "mode='live' requires explicit non-null safety_policy.max_duration_ms.",
         });
@@ -303,7 +303,7 @@ export const ReplayConfigSchema = z
         config.safety_policy.max_tokens === null
       ) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: ["safety_policy", "max_tokens"],
           message: "mode='live' requires explicit non-null safety_policy.max_tokens.",
         });
@@ -313,7 +313,7 @@ export const ReplayConfigSchema = z
         config.safety_policy.max_cost_usd === null
       ) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: ["safety_policy", "max_cost_usd"],
           message: "mode='live' requires explicit non-null safety_policy.max_cost_usd.",
         });
@@ -323,7 +323,7 @@ export const ReplayConfigSchema = z
         config.safety_policy.approved_live_tools.length === 0
       ) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: ["safety_policy", "approved_live_tools"],
           message:
             "mode='live' with allow_live_side_effects=true requires a non-empty approved_live_tools allowlist.",
