@@ -7,9 +7,19 @@ from agentreplay.context import (
     get_current_trace_id,
     get_span_stack,
     get_trace_context,
+    is_tracing_suppressed,
+    suppress_tracing,
 )
 from agentreplay.decorators import TraceDecorator, trace
 from agentreplay.exceptions import AgentReplayError, ConfigurationError
+from agentreplay.exporter import (
+    BaseExporter,
+    CompositeExporter,
+    ExportResult,
+    HTTPBatchExporter,
+    LocalJSONLExporter,
+)
+from agentreplay.recorder import BatchRecorder, OverflowPolicy, RecorderStats
 from agentreplay.redaction import RedactionConfig, RedactionStats, Redactor
 from agentreplay.span import Span
 from agentreplay.tracer import InMemoryTraceSink, Tracer, TraceSink
@@ -18,10 +28,18 @@ from agentreplay_contracts.models import DependencySource, ExecutionStatus, Span
 __all__ = [
     "AgentReplay",
     "AgentReplayError",
+    "BaseExporter",
+    "BatchRecorder",
+    "CompositeExporter",
     "ConfigurationError",
     "DependencySource",
     "ExecutionStatus",
+    "ExportResult",
+    "HTTPBatchExporter",
     "InMemoryTraceSink",
+    "LocalJSONLExporter",
+    "OverflowPolicy",
+    "RecorderStats",
     "RedactionConfig",
     "RedactionStats",
     "Redactor",
@@ -37,5 +55,7 @@ __all__ = [
     "get_default_client",
     "get_span_stack",
     "get_trace_context",
+    "is_tracing_suppressed",
+    "suppress_tracing",
     "trace",
 ]

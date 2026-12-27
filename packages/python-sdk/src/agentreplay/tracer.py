@@ -18,6 +18,7 @@ from agentreplay.context import (
     get_current_span_id,
     get_current_trace_id,
     get_trace_context,
+    is_tracing_suppressed,
     normalize_optional_uuid,
     utc_now_iso,
 )
@@ -48,7 +49,7 @@ class TraceSink(Protocol):
 
     def on_trace_end(self, trace_data: dict[str, object]) -> None: ...
 
-    def flush(self) -> None: ...
+    def flush(self) -> bool | None: ...
 
     def shutdown(self) -> None: ...
 
@@ -153,6 +154,9 @@ class _SpanContextManager:
         tokens = self._tokens
         try:
             if span is not None:
+                if tokens is not None and tokens.suppressed:
+                    return False
+
                 if exc_val is not None:
                     try:
                         span.record_exception(exc_val)
@@ -301,6 +305,20 @@ class Tracer:
         existing_ctx = get_trace_context()
 
         span_id = generate_uuid7()
+        if is_tracing_suppressed():
+            noop_span = Span(
+                span_id=span_id,
+                trace_id=active_trace_id or generate_uuid7(),
+                parent_span_id=active_parent_id,
+                kind=kind,
+                name=name,
+                dependency_source=dependency_source,
+                source_span_id=source_span_id,
+                is_recording=False,
+                redactor=self._redactor,
+            )
+            return noop_span, ContextTokens(suppressed=True)
+
         normalized_session = normalize_optional_uuid(session_id, namespace="session")
 
         if active_trace_id is None:

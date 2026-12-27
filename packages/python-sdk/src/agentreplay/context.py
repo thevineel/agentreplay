@@ -7,6 +7,8 @@ import os
 import re
 import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,11 +34,12 @@ class TraceContext:
 class ContextTokens:
     """Reset tokens acquired when entering a span context."""
 
-    trace_id_token: Token[str | None]
-    span_id_token: Token[str | None]
-    stack_token: Token[tuple[str, ...]]
-    trace_context_token: Token[TraceContext | None]
-    active_span_token: Token[object | None]
+    trace_id_token: Token[str | None] | None = None
+    span_id_token: Token[str | None] | None = None
+    stack_token: Token[tuple[str, ...]] | None = None
+    trace_context_token: Token[TraceContext | None] | None = None
+    active_span_token: Token[object | None] | None = None
+    suppressed: bool = False
 
 
 current_trace_id: ContextVar[str | None] = ContextVar("agentreplay_current_trace_id", default=None)
@@ -50,6 +53,23 @@ _current_active_span: ContextVar[object | None] = ContextVar(
     "agentreplay_current_active_span",
     default=None,
 )
+tracing_suppressed: ContextVar[bool] = ContextVar("agentreplay_tracing_suppressed", default=False)
+
+
+def is_tracing_suppressed() -> bool:
+    """Return True if SDK tracing is currently suppressed in this context."""
+    return tracing_suppressed.get()
+
+
+@contextmanager
+def suppress_tracing() -> Iterator[None]:
+    """Context manager suppressing span/trace recording (prevents exporter recursion)."""
+    token = tracing_suppressed.set(True)
+    try:
+        yield
+    finally:
+        with suppress(ValueError):
+            tracing_suppressed.reset(token)
 
 
 def generate_uuid7() -> str:
@@ -174,11 +194,14 @@ def enter_span_context(
         stack_token=stack_token,
         trace_context_token=trace_context_token,
         active_span_token=active_span_token,
+        suppressed=False,
     )
 
 
 def exit_span_context(tokens: ContextTokens) -> None:
     """Restore previous contextvars state safely without raising to host callers."""
+    if tokens.suppressed:
+        return
     for var, token in (
         (_current_active_span, tokens.active_span_token),
         (current_trace_context, tokens.trace_context_token),
@@ -186,6 +209,8 @@ def exit_span_context(tokens: ContextTokens) -> None:
         (current_span_id, tokens.span_id_token),
         (current_trace_id, tokens.trace_id_token),
     ):
+        if token is None:
+            continue
         try:
             var.reset(token)  # type: ignore[arg-type]
         except ValueError:
