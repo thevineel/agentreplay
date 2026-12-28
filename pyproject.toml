@@ -10,6 +10,7 @@ dependencies = []
 [dependency-groups]
 dev = [
   "agentreplay",
+  "agentreplay-backend",
   "agentreplay-contracts",
   "ruff>=0.9.0",
   "mypy>=1.14.0",
@@ -24,6 +25,7 @@ package = false
 
 [tool.uv.sources]
 agentreplay = { workspace = true }
+agentreplay-backend = { workspace = true }
 agentreplay-contracts = { workspace = true }
 
 [tool.uv.workspace]
@@ -31,6 +33,7 @@ agentreplay-contracts = { workspace = true }
 members = [
   "packages/contracts/python",
   "packages/python-sdk",
+  "backend",
   # "packages/replay-engine",
   # "apps/api",
   # "apps/worker",
@@ -65,9 +68,10 @@ ignore = [
 "tests/**" = ["S101", "S105", "S106", "ANN"]
 "packages/*/tests/**" = ["S101", "S105", "S106", "ANN"]
 "apps/*/tests/**" = ["S101", "S105", "S106", "ANN"]
+"backend/tests/**" = ["S101", "S105", "S106", "ANN"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["agentreplay", "agentreplay_contracts"]
+known-first-party = ["agentreplay", "agentreplay_contracts", "backend"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -96,6 +100,7 @@ exclude = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-testpaths = ["tests", "packages/python-sdk/tests"]
+pythonpath = ["."]
+testpaths = ["tests", "packages/python-sdk/tests", "backend/tests"]
 addopts = "-ra --strict-markers --strict-config"
 filterwarnings = ["error"]

@@ -1,4 +1,4 @@
-.PHONY: up down logs lint lint-python lint-ts typecheck typecheck-python typecheck-ts test test-python test-ts
+.PHONY: up down logs migrate seed lint lint-python lint-ts typecheck typecheck-python typecheck-ts test test-python test-ts
 
 up:
 	docker compose up -d
@@ -8,6 +8,12 @@ down:
 
 logs:
 	docker compose logs -f
+
+migrate:
+	uv run alembic upgrade head
+
+seed:
+	uv run python -m backend.database.seed
 
 lint: lint-python lint-ts
 
@@ -41,8 +47,8 @@ test: test-python test-ts
 test-python:
 	uv run agentreplay-validate-contracts
 	uv run pytest packages/python-sdk/tests/ --cov=agentreplay --cov-report=term-missing --cov-fail-under=90
-	@if [ -n "$$(find tests -name '*.py' -print -quit 2>/dev/null)" ]; then \
-		uv run pytest tests; \
+	@if [ -n "$$(find backend/tests tests -name '*.py' -print -quit 2>/dev/null)" ]; then \
+		uv run pytest backend/tests $(if $(wildcard tests/*.py),tests); \
 	fi
 
 test-ts:

@@ -14,6 +14,24 @@ jobs:
     name: Lint, Typecheck & Contracts (Python 3.12)
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: agentreplay
+          POSTGRES_PASSWORD: agentreplay_local_dev
+          POSTGRES_DB: agentreplay
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U agentreplay -d agentreplay"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: postgresql+asyncpg://agentreplay:agentreplay_local_dev@localhost:5432/agentreplay
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -35,7 +53,9 @@ jobs:
       - name: Run strict mypy typecheck
         run: make typecheck-python
 
-      - name: Run Python contract validator and 90% SDK coverage gate
+      - name: Run Alembic migrations and Python test suite
         run: |
+          uv run alembic upgrade head
           uv run agentreplay-validate-contracts
           uv run pytest packages/python-sdk/tests/ -v --cov=agentreplay --cov-report=term-missing --cov-fail-under=90
+          uv run pytest backend/tests/ -v
