@@ -7,10 +7,11 @@ import json
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 
 from pydantic import BaseModel
-from sqlalchemy import String, and_, cast, exists, func, or_, select
+from sqlalchemy import String, and_, case, cast, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +28,22 @@ from agentreplay_contracts.models import (
     Trace as ContractTrace,
 )
 from backend.database.models import Artifact, Event, Span, Trace
+
+
+class SummaryWindow(StrEnum):
+    """Supported lookback windows for overview summary aggregations."""
+
+    H24 = "24h"
+    D7 = "7d"
+    D30 = "30d"
+
+    def to_timedelta(self) -> timedelta:
+        """Return lookback duration corresponding to this summary window."""
+        if self == SummaryWindow.H24:
+            return timedelta(hours=24)
+        if self == SummaryWindow.D7:
+            return timedelta(days=7)
+        return timedelta(days=30)
 
 
 class ResourceNotFoundError(Exception):
@@ -83,13 +100,24 @@ class TraceListFilters:
 
 
 @dataclass(frozen=True, slots=True)
+class TraceErrorPreview:
+    """Compact error summary extracted from a failed trace's span."""
+
+    type: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
 class TraceSummaryRecord:
-    """Detailed trace record plus aggregated span and error counts."""
+    """Detailed trace record plus aggregated span, model, error, and duration metadata."""
 
     trace: Trace
     span_count: int
     error_count: int
     duration_ms: float | None
+    root_name: str | None = None
+    models: tuple[str, ...] = ()
+    error_preview: TraceErrorPreview | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +127,35 @@ class TraceListPage:
     items: tuple[TraceSummaryRecord, ...]
     next_cursor: str | None
     has_more: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RecentFailureRecord:
+    """Latest failed trace metadata entry for the Overview recent failures panel."""
+
+    trace_id: uuid.UUID
+    root_name: str | None
+    error_type: str | None
+    error_message: str | None
+    duration_ms: float | None
+    started_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class TraceOverviewSummary:
+    """Windowed overview metrics aggregated across a tenant project."""
+
+    window: SummaryWindow
+    window_start: datetime
+    window_end: datetime
+    total_traces: int
+    error_traces: int
+    error_rate: float
+    p50_duration_ms: float | None
+    p95_duration_ms: float | None
+    total_tokens: int
+    estimated_cost_usd: float | None
+    recent_failures: tuple[RecentFailureRecord, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -637,12 +694,17 @@ class TraceRepository:
 
         has_more = len(rows) > limit
         page_rows = rows[:limit]
+        page_traces = [row[0] for row in page_rows]
+        metadata_by_trace = await self._fetch_trace_metadata(session, page_traces)
         items = tuple(
             TraceSummaryRecord(
                 trace=row[0],
                 span_count=int(row[1]),
                 error_count=int(row[2]),
                 duration_ms=_compute_duration_ms(row[0].started_at, row[0].ended_at),
+                root_name=metadata_by_trace.get(row[0].id, (None, (), None))[0],
+                models=metadata_by_trace.get(row[0].id, (None, (), None))[1],
+                error_preview=metadata_by_trace.get(row[0].id, (None, (), None))[2],
             )
             for row in page_rows
         )
@@ -653,6 +715,181 @@ class TraceRepository:
             next_cursor = encode_trace_cursor(last_trace.started_at, last_trace.id)
 
         return TraceListPage(items=items, next_cursor=next_cursor, has_more=has_more)
+
+    async def _fetch_trace_metadata(
+        self,
+        session: AsyncSession,
+        traces: Sequence[Trace],
+    ) -> dict[uuid.UUID, tuple[str | None, tuple[str, ...], TraceErrorPreview | None]]:
+        """Batch-fetch root span names, distinct model names, and error previews."""
+        if not traces:
+            return {}
+
+        trace_ids = [t.id for t in traces]
+        root_ids = {t.id: t.root_span_id for t in traces}
+        span_rows = (
+            await session.execute(
+                select(
+                    Span.id,
+                    Span.trace_id,
+                    Span.parent_span_id,
+                    Span.name,
+                    Span.model,
+                    Span.error,
+                )
+                .where(Span.trace_id.in_(trace_ids))
+                .order_by(Span.started_at.asc(), Span.id.asc())
+            )
+        ).all()
+
+        grouped: dict[uuid.UUID, list[object]] = {tid: [] for tid in trace_ids}
+        for row in span_rows:
+            grouped[row.trace_id].append(row)
+
+        result: dict[uuid.UUID, tuple[str | None, tuple[str, ...], TraceErrorPreview | None]] = {}
+        for trace_id, rows_for_trace in grouped.items():
+            target_root_id = root_ids[trace_id]
+            root_name: str | None = None
+            parent_null_name: str | None = None
+            first_name: str | None = None
+            models_set: set[str] = set()
+            root_error: TraceErrorPreview | None = None
+            leaf_error: TraceErrorPreview | None = None
+
+            for span_row in rows_for_trace:
+                # Typed attributes from the SQLAlchemy Row
+                s_id = span_row.id  # type: ignore[attr-defined]
+                s_parent = span_row.parent_span_id  # type: ignore[attr-defined]
+                s_name = span_row.name  # type: ignore[attr-defined]
+                s_model = span_row.model  # type: ignore[attr-defined]
+                s_error = span_row.error  # type: ignore[attr-defined]
+
+                if first_name is None:
+                    first_name = str(s_name)
+                if s_parent is None and parent_null_name is None:
+                    parent_null_name = str(s_name)
+                if s_id == target_root_id:
+                    root_name = str(s_name)
+                if isinstance(s_model, str) and s_model.strip():
+                    models_set.add(s_model.strip())
+                if isinstance(s_error, dict):
+                    preview = TraceErrorPreview(
+                        type=str(s_error.get("type") or "Error"),
+                        message=str(s_error.get("message") or ""),
+                    )
+                    if s_id == target_root_id:
+                        root_error = preview
+                    else:
+                        leaf_error = preview
+
+            resolved_name = root_name or parent_null_name or first_name
+            resolved_error = leaf_error or root_error
+            result[trace_id] = (resolved_name, tuple(sorted(models_set)), resolved_error)
+
+        return result
+
+    async def get_overview_summary(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        window: SummaryWindow = SummaryWindow.H24,
+        now: datetime | None = None,
+    ) -> TraceOverviewSummary:
+        """Compute windowed volume, error rate, p50/p95 latency, tokens/cost, and recent failures."""
+        window_end = (now or datetime.now(UTC)).astimezone(UTC)
+        window_start = window_end - window.to_timedelta()
+
+        duration_expr = case(
+            (
+                Trace.ended_at.is_not(None),
+                func.greatest(
+                    0.0,
+                    func.extract("epoch", Trace.ended_at - Trace.started_at) * 1000.0,
+                ),
+            ),
+            else_=None,
+        )
+
+        agg_stmt = select(
+            func.count(Trace.id).label("total_traces"),
+            func.count(Trace.id)
+            .filter(Trace.status == ExecutionStatus.ERROR)
+            .label("error_traces"),
+            func.coalesce(func.sum(Trace.total_tokens), 0).label("total_tokens"),
+            func.sum(Trace.estimated_cost_usd).label("estimated_cost_usd"),
+            func.percentile_cont(0.5).within_group(duration_expr).label("p50_duration_ms"),
+            func.percentile_cont(0.95).within_group(duration_expr).label("p95_duration_ms"),
+        ).where(
+            Trace.project_id == project_id,
+            Trace.started_at >= window_start,
+            Trace.started_at <= window_end,
+        )
+        agg_row = (await session.execute(agg_stmt)).one()
+
+        total_traces = int(agg_row.total_traces or 0)
+        error_traces = int(agg_row.error_traces or 0)
+        error_rate = round(error_traces / total_traces, 6) if total_traces > 0 else 0.0
+        total_tokens = int(agg_row.total_tokens or 0)
+        raw_cost = agg_row.estimated_cost_usd
+        estimated_cost_usd = round(float(raw_cost), 10) if raw_cost is not None else None
+        p50 = (
+            round(float(agg_row.p50_duration_ms), 3)
+            if agg_row.p50_duration_ms is not None
+            else None
+        )
+        p95 = (
+            round(float(agg_row.p95_duration_ms), 3)
+            if agg_row.p95_duration_ms is not None
+            else None
+        )
+
+        failed_stmt = (
+            select(Trace)
+            .where(
+                Trace.project_id == project_id,
+                Trace.status == ExecutionStatus.ERROR,
+                Trace.started_at >= window_start,
+                Trace.started_at <= window_end,
+            )
+            .order_by(Trace.started_at.desc(), Trace.id.desc())
+            .limit(5)
+        )
+        failed_traces = list(await session.scalars(failed_stmt))
+        failure_meta = await self._fetch_trace_metadata(session, failed_traces)
+        recent_failures = tuple(
+            RecentFailureRecord(
+                trace_id=trace_row.id,
+                root_name=failure_meta.get(trace_row.id, (None, (), None))[0],
+                error_type=(
+                    err.type
+                    if (err := failure_meta.get(trace_row.id, (None, (), None))[2]) is not None
+                    else None
+                ),
+                error_message=(
+                    err.message
+                    if (err := failure_meta.get(trace_row.id, (None, (), None))[2]) is not None
+                    else None
+                ),
+                duration_ms=_compute_duration_ms(trace_row.started_at, trace_row.ended_at),
+                started_at=trace_row.started_at,
+            )
+            for trace_row in failed_traces
+        )
+
+        return TraceOverviewSummary(
+            window=window,
+            window_start=window_start,
+            window_end=window_end,
+            total_traces=total_traces,
+            error_traces=error_traces,
+            error_rate=error_rate,
+            p50_duration_ms=p50,
+            p95_duration_ms=p95,
+            total_tokens=total_tokens,
+            estimated_cost_usd=estimated_cost_usd,
+            recent_failures=recent_failures,
+        )
 
     async def get_trace_summary(
         self,
@@ -689,11 +926,16 @@ class TraceRepository:
                 message=f"Trace {trace_id} not found.",
                 code="trace_not_found",
             )
+        meta = await self._fetch_trace_metadata(session, [row[0]])
+        root_name, models, error_preview = meta.get(row[0].id, (None, (), None))
         return TraceSummaryRecord(
             trace=row[0],
             span_count=int(row[1]),
             error_count=int(row[2]),
             duration_ms=_compute_duration_ms(row[0].started_at, row[0].ended_at),
+            root_name=root_name,
+            models=models,
+            error_preview=error_preview,
         )
 
     async def list_trace_spans(

@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentreplay_api.dependencies.auth import get_request_db_session, require_scopes
@@ -15,7 +15,9 @@ from agentreplay_api.errors import ErrorResponse
 from agentreplay_contracts.models import ExecutionStatus, SpanKind
 from backend.database.models import Artifact, Event, Span
 from backend.repositories.traces import (
+    SummaryWindow,
     TraceListFilters,
+    TraceOverviewSummary,
     TraceRepository,
     TraceSummaryRecord,
 )
@@ -35,6 +37,13 @@ _READ_ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
 }
 
 
+class TraceErrorPreviewItem(BaseModel):
+    """Compact error type and message preview for failed traces."""
+
+    type: str
+    message: str
+
+
 class TraceSummaryItem(BaseModel):
     """Single trace entry returned in cursor-paginated list and detail endpoints."""
 
@@ -46,6 +55,9 @@ class TraceSummaryItem(BaseModel):
     ended_at: datetime | None
     duration_ms: float | None
     root_span_id: uuid.UUID
+    root_name: str | None = None
+    models: list[str] = Field(default_factory=list)
+    error_preview: TraceErrorPreviewItem | None = None
     span_count: int
     error_count: int
     total_tokens: int
@@ -67,6 +79,16 @@ class TraceSummaryItem(BaseModel):
             ended_at=t.ended_at,
             duration_ms=record.duration_ms,
             root_span_id=t.root_span_id,
+            root_name=record.root_name,
+            models=list(record.models),
+            error_preview=(
+                TraceErrorPreviewItem(
+                    type=record.error_preview.type,
+                    message=record.error_preview.message,
+                )
+                if record.error_preview is not None
+                else None
+            ),
             span_count=record.span_count,
             error_count=record.error_count,
             total_tokens=t.total_tokens,
@@ -83,6 +105,60 @@ class TraceListResponse(BaseModel):
     items: list[TraceSummaryItem]
     next_cursor: str | None
     has_more: bool
+
+
+class RecentFailureItem(BaseModel):
+    """Recent failed trace entry shown on the Overview panel."""
+
+    trace_id: uuid.UUID
+    root_name: str | None
+    error_type: str | None
+    error_message: str | None
+    duration_ms: float | None
+    started_at: datetime
+
+
+class TraceOverviewSummaryResponse(BaseModel):
+    """Windowed overview metrics returned by GET /api/v1/traces/summary."""
+
+    window: SummaryWindow
+    window_start: datetime
+    window_end: datetime
+    total_traces: int
+    error_traces: int
+    error_rate: float
+    p50_duration_ms: float | None
+    p95_duration_ms: float | None
+    total_tokens: int
+    estimated_cost_usd: float | None
+    recent_failures: list[RecentFailureItem]
+
+    @classmethod
+    def from_summary(cls, summary: TraceOverviewSummary) -> TraceOverviewSummaryResponse:
+        """Convert repository TraceOverviewSummary into an API response."""
+        return cls(
+            window=summary.window,
+            window_start=summary.window_start,
+            window_end=summary.window_end,
+            total_traces=summary.total_traces,
+            error_traces=summary.error_traces,
+            error_rate=summary.error_rate,
+            p50_duration_ms=summary.p50_duration_ms,
+            p95_duration_ms=summary.p95_duration_ms,
+            total_tokens=summary.total_tokens,
+            estimated_cost_usd=summary.estimated_cost_usd,
+            recent_failures=[
+                RecentFailureItem(
+                    trace_id=item.trace_id,
+                    root_name=item.root_name,
+                    error_type=item.error_type,
+                    error_message=item.error_message,
+                    duration_ms=item.duration_ms,
+                    started_at=item.started_at,
+                )
+                for item in summary.recent_failures
+            ],
+        )
 
 
 class SpanRecordItem(BaseModel):
@@ -258,6 +334,27 @@ async def list_traces(
         next_cursor=page.next_cursor,
         has_more=page.has_more,
     )
+
+
+@router.get(
+    "/summary",
+    response_model=TraceOverviewSummaryResponse,
+    responses=_READ_ERROR_RESPONSES,
+    summary="Get aggregated overview metrics and recent failed traces",
+)
+async def get_traces_summary(
+    auth: Annotated[AuthContext, _READ_AUTH],
+    session: Annotated[AsyncSession, Depends(get_request_db_session)],
+    repo: Annotated[TraceRepository, Depends(get_trace_repository)],
+    window: Annotated[SummaryWindow, Query()] = SummaryWindow.H24,
+) -> TraceOverviewSummaryResponse:
+    """Compute windowed KPI metrics and latest 5 failed traces scoped to `auth.project_id`."""
+    summary = await repo.get_overview_summary(
+        session,
+        project_id=auth.project_id,
+        window=window,
+    )
+    return TraceOverviewSummaryResponse.from_summary(summary)
 
 
 @router.get(

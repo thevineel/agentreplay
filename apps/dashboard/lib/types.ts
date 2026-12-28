@@ -54,6 +54,36 @@ export interface BackendErrorEnvelope {
   error: BackendErrorBody;
 }
 
+export interface TraceErrorPreview {
+  type: string;
+  message: string;
+}
+
+export type SummaryWindow = "24h" | "7d" | "30d";
+
+export interface RecentFailureItem {
+  trace_id: string;
+  root_name: string | null;
+  error_type: string | null;
+  error_message: string | null;
+  duration_ms: number | null;
+  started_at: string;
+}
+
+export interface TraceOverviewSummary {
+  window: SummaryWindow;
+  window_start: string;
+  window_end: string;
+  total_traces: number;
+  error_traces: number;
+  error_rate: number;
+  p50_duration_ms: number | null;
+  p95_duration_ms: number | null;
+  total_tokens: number;
+  estimated_cost_usd: number | null;
+  recent_failures: RecentFailureItem[];
+}
+
 export interface TraceSummaryItem {
   trace_id: string;
   project_id: string;
@@ -63,6 +93,9 @@ export interface TraceSummaryItem {
   ended_at: string | null;
   duration_ms: number | null;
   root_span_id: string;
+  root_name?: string | null;
+  models?: string[];
+  error_preview?: TraceErrorPreview | null;
   span_count: number;
   error_count: number;
   total_tokens: number;

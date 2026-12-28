@@ -2,10 +2,12 @@ import type {
   BackendErrorEnvelope,
   HealthResponse,
   ReadinessResponse,
+  SummaryWindow,
   TraceArtifactsResponse,
   TraceEventsResponse,
   TraceListParams,
   TraceListResponse,
+  TraceOverviewSummary,
   TraceSpansResponse,
   TraceSummaryItem,
 } from "@/lib/types";
@@ -164,6 +166,11 @@ export class AgentReplayClient {
 
   async getReady(): Promise<ReadinessResponse> {
     return this.request<ReadinessResponse>("/ready");
+  }
+
+  async getTracesSummary(window: SummaryWindow = "24h"): Promise<TraceOverviewSummary> {
+    const qs = new URLSearchParams({ window }).toString();
+    return this.request<TraceOverviewSummary>(`/api/v1/traces/summary?${qs}`);
   }
 
   async listTraces(params?: TraceListParams): Promise<TraceListResponse> {

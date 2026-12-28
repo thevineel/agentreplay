@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { Check, Copy } from "lucide-react";
 
 interface MonoIdProps {
@@ -33,7 +33,8 @@ export function MonoId({
     return () => window.clearTimeout(timer);
   }, [copied]);
 
-  async function handleCopy() {
+  async function handleCopy(e: MouseEvent<HTMLButtonElement>) {
+    e.stopPropagation();
     try {
       await navigator.clipboard.writeText(id);
       setCopied(true);

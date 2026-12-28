@@ -1,12 +1,17 @@
-import type { ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 
-interface CardProps {
+interface CardProps extends HTMLAttributes<HTMLDivElement> {
   children: ReactNode;
   variant?: "default" | "error" | "interactive";
   className?: string;
 }
 
-export function Card({ children, variant = "default", className = "" }: CardProps) {
+export function Card({
+  children,
+  variant = "default",
+  className = "",
+  ...props
+}: CardProps) {
   const variantClasses =
     variant === "error"
       ? "border-[#EF4444]/40 bg-[#2A1218]"
@@ -15,7 +20,7 @@ export function Card({ children, variant = "default", className = "" }: CardProp
         : "border-[#243047] bg-[#161F30]";
 
   return (
-    <div className={`rounded-lg border ${variantClasses} ${className}`}>
+    <div {...props} className={`rounded-lg border ${variantClasses} ${className}`}>
       {children}
     </div>
   );

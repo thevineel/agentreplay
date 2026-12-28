@@ -570,3 +570,141 @@ async def test_cross_tenant_read_isolation_and_scope_enforcement(read_api_env: R
     ):
         resp = await client.get(path, headers=_auth(tenant.key_b_full))
         assert resp.status_code == 404
+
+
+async def test_overview_summary_metrics_windows_and_tenant_isolation(
+    read_api_env: ReadApiEnv,
+) -> None:
+    """Verify GET /api/v1/traces/summary percentiles, error rates, windows, and tenant isolation."""
+    client, _, tenant, _ = read_api_env
+    now = datetime.now(UTC)
+
+    # Empty project summary returns clean zeros & no recent failures.
+    empty_resp = await client.get(
+        "/api/v1/traces/summary",
+        params={"window": "24h"},
+        headers=_auth(tenant.key_a_full),
+    )
+    assert empty_resp.status_code == 200
+    empty_body = empty_resp.json()
+    assert empty_body["total_traces"] == 0
+    assert empty_body["error_traces"] == 0
+    assert empty_body["error_rate"] == 0.0
+    assert empty_body["p50_duration_ms"] is None
+    assert empty_body["p95_duration_ms"] is None
+    assert empty_body["total_tokens"] == 0
+    assert empty_body["recent_failures"] == []
+
+    # Seed traces across windows:
+    # - 4 within last 24h (2 ok at 200ms & 400ms, 2 error at 600ms & 1200ms)
+    # - 1 within 7d (3 days ago, error, 900ms)
+    # - 1 within 30d (15 days ago, ok, 300ms)
+    # - 1 outside 30d (40 days ago, error, 5000ms)
+    specs = [
+        (now - timedelta(hours=1), 200.0, "ok", "agent_ok_1", "gpt-4o-mini"),
+        (now - timedelta(hours=2), 400.0, "ok", "agent_ok_2", "gemini-2.5-flash"),
+        (now - timedelta(hours=3), 600.0, "error", "agent_fail_recent_2", "gpt-4o-mini"),
+        (now - timedelta(minutes=20), 1200.0, "error", "agent_fail_recent_1", "gemini-2.5-flash"),
+        (now - timedelta(days=3), 900.0, "error", "agent_fail_7d", "gpt-4o-mini"),
+        (now - timedelta(days=15), 300.0, "ok", "agent_ok_30d", "claude-sonnet-4-5"),
+        (now - timedelta(days=40), 5000.0, "error", "agent_fail_old", "gpt-4o-mini"),
+    ]
+    batch_payload = [
+        _make_trace_payload(
+            project_id=tenant.project_a_id,
+            started_at=started,
+            duration_ms=dur,
+            status=status,
+            root_name=name,
+            model=model,
+        )[3]
+        for started, dur, status, name, model in specs
+    ]
+
+    ingest_resp = await client.post(
+        "/api/v1/traces/batch",
+        json={"schema_version": "1.0", "traces": batch_payload},
+        headers=_auth(tenant.key_a_full),
+    )
+    assert ingest_resp.status_code == 202
+
+    # 24h summary -> 4 traces, 2 errors, rate 0.5, 600 tokens, cost 0.0004, p50=500ms, p95=1110ms.
+    resp_24h = await client.get(
+        "/api/v1/traces/summary",
+        params={"window": "24h"},
+        headers=_auth(tenant.key_a_full),
+    )
+    assert resp_24h.status_code == 200
+    s24 = resp_24h.json()
+    assert s24["window"] == "24h"
+    assert s24["total_traces"] == 4
+    assert s24["error_traces"] == 2
+    assert s24["error_rate"] == pytest.approx(0.5)
+    assert s24["total_tokens"] == 600
+    assert s24["estimated_cost_usd"] == pytest.approx(0.0004)
+    assert s24["p50_duration_ms"] == pytest.approx(500.0)
+    assert s24["p95_duration_ms"] == pytest.approx(1110.0)
+    assert [f["root_name"] for f in s24["recent_failures"]] == [
+        "agent_fail_recent_1",
+        "agent_fail_recent_2",
+    ]
+    assert s24["recent_failures"][0]["error_type"] == "ToolError"
+    assert s24["recent_failures"][0]["error_message"] == "Simulated span failure"
+
+    # 7d summary -> 5 traces, 3 errors.
+    resp_7d = await client.get(
+        "/api/v1/traces/summary",
+        params={"window": "7d"},
+        headers=_auth(tenant.key_a_full),
+    )
+    assert resp_7d.status_code == 200
+    assert resp_7d.json()["total_traces"] == 5
+    assert resp_7d.json()["error_traces"] == 3
+
+    # 30d summary -> 6 traces, 3 errors (40d trace excluded).
+    resp_30d = await client.get(
+        "/api/v1/traces/summary",
+        params={"window": "30d"},
+        headers=_auth(tenant.key_a_full),
+    )
+    assert resp_30d.status_code == 200
+    assert resp_30d.json()["total_traces"] == 6
+    assert resp_30d.json()["error_traces"] == 3
+
+    # Enriched list_traces returns root_name, models, and error_preview.
+    list_resp = await client.get(
+        "/api/v1/traces",
+        params={"limit": 5},
+        headers=_auth(tenant.key_a_full),
+    )
+    assert list_resp.status_code == 200
+    first_item = list_resp.json()["items"][0]
+    assert first_item["root_name"] == "agent_fail_recent_1"
+    assert first_item["models"] == ["gemini-2.5-flash"]
+    assert first_item["error_preview"] == {
+        "type": "ToolError",
+        "message": "Simulated span failure",
+    }
+
+    # Tenant isolation & RBAC checks.
+    bad_win = await client.get(
+        "/api/v1/traces/summary",
+        params={"window": "90d"},
+        headers=_auth(tenant.key_a_full),
+    )
+    assert bad_win.status_code == 422
+
+    write_only = await client.get(
+        "/api/v1/traces/summary",
+        headers=_auth(tenant.key_a_write_only),
+    )
+    assert write_only.status_code == 403
+
+    tenant_b = await client.get(
+        "/api/v1/traces/summary",
+        params={"window": "30d"},
+        headers=_auth(tenant.key_b_full),
+    )
+    assert tenant_b.status_code == 200
+    assert tenant_b.json()["total_traces"] == 0
+    assert tenant_b.json()["recent_failures"] == []
