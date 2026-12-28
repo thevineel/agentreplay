@@ -86,6 +86,76 @@ services:
         mc --config-dir /tmp/.mc ls local
     restart: "no"
 
+  api:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.api
+    container_name: agentreplay-api
+    restart: unless-stopped
+    environment:
+      AGENTREPLAY_ENV: ${AGENTREPLAY_ENV:-local}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agentreplay}:${POSTGRES_PASSWORD:-agentreplay_local_dev}@postgres:5432/${POSTGRES_DB:-agentreplay}
+      REDIS_URL: redis://redis:6379/0
+      S3_ENDPOINT_URL: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-agentreplay}
+      S3_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-agentreplay_local_dev}
+      S3_BUCKET: ${S3_BUCKET:-agentreplay-artifacts}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      ARTIFACT_OFFLOAD_THRESHOLD_BYTES: ${ARTIFACT_OFFLOAD_THRESHOLD_BYTES:-16384}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/Dockerfile.worker
+    container_name: agentreplay-worker
+    restart: unless-stopped
+    environment:
+      AGENTREPLAY_ENV: ${AGENTREPLAY_ENV:-local}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agentreplay}:${POSTGRES_PASSWORD:-agentreplay_local_dev}@postgres:5432/${POSTGRES_DB:-agentreplay}
+      REDIS_URL: redis://redis:6379/0
+      S3_ENDPOINT_URL: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-agentreplay}
+      S3_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-agentreplay_local_dev}
+      S3_BUCKET: ${S3_BUCKET:-agentreplay-artifacts}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      ARTIFACT_OFFLOAD_THRESHOLD_BYTES: ${ARTIFACT_OFFLOAD_THRESHOLD_BYTES:-16384}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, sys, redis; r = redis.from_url(os.environ['REDIS_URL']); sys.exit(0 if r.exists('agentreplay:worker:heartbeat') else 1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
 volumes:
   postgres_data:
   redis_data:

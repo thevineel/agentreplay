@@ -105,6 +105,7 @@ class SpansIngestResponse(BaseModel):
     project_id: uuid.UUID
     spans_ingested: int
     events_ingested: int
+    trace_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
 class EventsIngestResponse(BaseModel):
@@ -113,6 +114,16 @@ class EventsIngestResponse(BaseModel):
     status: Literal["accepted"] = "accepted"
     project_id: uuid.UUID
     events_ingested: int
+    trace_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class AsyncBatchIngestResponse(BaseModel):
+    """Response for asynchronous queued POST /api/v1/traces/batch?mode=async."""
+
+    status: Literal["queued"] = "queued"
+    job_id: uuid.UUID
+    stream: str
+    traces_queued: int
 
 
 class IngestionService:
@@ -330,6 +341,7 @@ class IngestionService:
             project_id=auth.project_id,
             spans_ingested=spans_count,
             events_ingested=events_count,
+            trace_ids=sorted(trace_ids),
         )
 
     async def ingest_events(
@@ -377,6 +389,7 @@ class IngestionService:
         return EventsIngestResponse(
             project_id=auth.project_id,
             events_ingested=events_count,
+            trace_ids=sorted(set(span_to_trace.values())),
         )
 
     async def ingest_otlp_traces(

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentreplay-worker"
+version = "0.1.0"
+description = "Redis Streams background worker for AgentReplay trace rollups and async ingestion."
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = [
+  "redis>=5.0",
+  "pydantic>=2.7",
+  "pydantic-settings>=2.6",
+  "agentreplay-backend",
+  "agentreplay-contracts",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["jobs", "processors"]

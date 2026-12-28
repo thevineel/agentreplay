@@ -20,6 +20,15 @@ from backend.services.ingestion import (
     SpansIngestResponse,
     TraceIngestResponse,
 )
+from backend.services.job_queue import (
+    CONSUMER_GROUP,
+    DLQ_STREAM_KEY,
+    HEARTBEAT_KEY,
+    JOBS_STREAM_KEY,
+    JobEnvelope,
+    JobType,
+    RedisJobQueueProducer,
+)
 from backend.services.otlp_translator import (
     OTLPTranslationError,
     OTLPTranslator,
@@ -27,6 +36,10 @@ from backend.services.otlp_translator import (
 )
 
 __all__ = [
+    "CONSUMER_GROUP",
+    "DLQ_STREAM_KEY",
+    "HEARTBEAT_KEY",
+    "JOBS_STREAM_KEY",
     "ArtifactIntegrityError",
     "ArtifactNotFoundError",
     "ArtifactRecord",
@@ -38,8 +51,11 @@ __all__ = [
     "BatchTracesRequest",
     "EventsIngestResponse",
     "IngestionService",
+    "JobEnvelope",
+    "JobType",
     "OTLPTranslationError",
     "OTLPTranslator",
+    "RedisJobQueueProducer",
     "SpansIngestResponse",
     "StorageSettings",
     "TraceIngestResponse",

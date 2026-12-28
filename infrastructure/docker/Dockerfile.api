@@ -1,0 +1,48 @@
+# syntax=docker/dockerfile:1
+FROM python:3.12-slim AS builder
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
+WORKDIR /app
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
+
+COPY pyproject.toml uv.lock LICENSE AGENTS.md ./
+COPY packages/contracts/python ./packages/contracts/python
+COPY packages/contracts/schemas ./packages/contracts/schemas
+COPY packages/python-sdk/pyproject.toml ./packages/python-sdk/pyproject.toml
+COPY packages/python-sdk/src ./packages/python-sdk/src
+COPY backend ./backend
+COPY apps/api ./apps/api
+COPY apps/worker/pyproject.toml apps/worker/__init__.py ./apps/worker/
+COPY apps/worker/jobs ./apps/worker/jobs
+COPY apps/worker/processors ./apps/worker/processors
+
+RUN uv sync --frozen --no-dev --package agentreplay-api
+
+FROM python:3.12-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system appuser \
+    && useradd --system --gid appuser --home /app appuser
+
+WORKDIR /app
+ENV PATH="/app/.venv/bin:$PATH" \
+    PYTHONPATH="/app" \
+    PYTHONUNBUFFERED=1
+
+COPY --from=builder /app/.venv /app/.venv
+COPY --from=builder /app/packages/contracts/python /app/packages/contracts/python
+COPY --from=builder /app/packages/contracts/schemas /app/packages/contracts/schemas
+COPY --from=builder /app/backend /app/backend
+COPY --from=builder /app/apps/api /app/apps/api
+COPY alembic.ini /app/alembic.ini
+COPY infrastructure/migrations /app/infrastructure/migrations
+
+RUN chown -R appuser:appuser /app
+USER appuser
+
+EXPOSE 8000
+CMD ["sh", "-c", "alembic upgrade head && uvicorn agentreplay_api.main:app --host 0.0.0.0 --port 8000"]

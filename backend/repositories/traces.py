@@ -101,6 +101,20 @@ class TraceListPage:
     has_more: bool
 
 
+@dataclass(frozen=True, slots=True)
+class TraceRollupResult:
+    """Reconciled aggregate trace metrics computed from all persisted spans."""
+
+    trace_id: uuid.UUID
+    project_id: uuid.UUID
+    status: ExecutionStatus
+    span_count: int
+    error_count: int
+    total_tokens: int
+    estimated_cost_usd: float | None
+    duration_ms: float | None
+
+
 def parse_utc_timestamp(value: str) -> datetime:
     """Parse an ISO-8601 UTC timestamp string (supporting up to 9 fractional digits)."""
     normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
@@ -760,3 +774,92 @@ class TraceRepository:
                 code="artifact_not_found",
             )
         return artifact
+
+    async def reconcile_trace_rollup(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        trace_id: uuid.UUID,
+    ) -> TraceRollupResult:
+        """Recompute and persist trace-level aggregates from all spans in `project_id`."""
+        trace_row = await session.scalar(
+            select(Trace).where(Trace.id == trace_id, Trace.project_id == project_id)
+        )
+        if trace_row is None:
+            raise ResourceNotFoundError(
+                message=f"Trace {trace_id} not found.",
+                code="trace_not_found",
+            )
+
+        spans = list(
+            await session.scalars(
+                select(Span)
+                .where(Span.trace_id == trace_id)
+                .order_by(Span.started_at.asc(), Span.id.asc())
+            )
+        )
+        if not spans:
+            duration_ms = _compute_duration_ms(trace_row.started_at, trace_row.ended_at)
+            return TraceRollupResult(
+                trace_id=trace_row.id,
+                project_id=trace_row.project_id,
+                status=trace_row.status,
+                span_count=0,
+                error_count=0,
+                total_tokens=0,
+                estimated_cost_usd=None,
+                duration_ms=duration_ms,
+            )
+
+        total_tokens = 0
+        total_cost = 0.0
+        has_cost = False
+        error_count = 0
+        root_status: ExecutionStatus | None = None
+        min_start = spans[0].started_at
+        max_end: datetime | None = None
+
+        for span in spans:
+            if span.started_at < min_start:
+                min_start = span.started_at
+            if span.ended_at is not None and (max_end is None or span.ended_at > max_end):
+                max_end = span.ended_at
+            if span.id == trace_row.root_span_id:
+                root_status = span.status
+            if span.status == ExecutionStatus.ERROR:
+                error_count += 1
+            if isinstance(span.usage, dict):
+                raw_total = span.usage.get("total_tokens")
+                if isinstance(raw_total, (int, float)) and not isinstance(raw_total, bool):
+                    total_tokens += int(raw_total)
+                raw_cost = span.usage.get("estimated_cost_usd")
+                if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool):
+                    total_cost += float(raw_cost)
+                    has_cost = True
+
+        resolved_status = (
+            ExecutionStatus.ERROR
+            if error_count > 0
+            else (root_status if root_status is not None else trace_row.status)
+        )
+        resolved_cost = round(total_cost, 10) if has_cost else None
+
+        trace_row.started_at = min_start
+        if max_end is not None and (trace_row.ended_at is None or max_end > trace_row.ended_at):
+            trace_row.ended_at = max_end
+        trace_row.total_tokens = total_tokens
+        trace_row.estimated_cost_usd = resolved_cost
+        trace_row.status = resolved_status
+        await session.flush()
+
+        return TraceRollupResult(
+            trace_id=trace_row.id,
+            project_id=trace_row.project_id,
+            status=trace_row.status,
+            span_count=len(spans),
+            error_count=error_count,
+            total_tokens=total_tokens,
+            estimated_cost_usd=resolved_cost,
+            duration_ms=_compute_duration_ms(trace_row.started_at, trace_row.ended_at),
+        )

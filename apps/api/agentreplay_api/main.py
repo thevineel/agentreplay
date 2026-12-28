@@ -21,6 +21,7 @@ from agentreplay_api.routes.ingestion import router as ingestion_router
 from agentreplay_api.routes.traces import router as traces_router
 from backend.database.session import create_async_db_engine, create_session_maker
 from backend.services.artifacts import ArtifactStore
+from backend.services.job_queue import RedisJobQueueProducer
 
 
 class HealthResponse(BaseModel):
@@ -60,11 +61,13 @@ def create_app(settings: APISettings | None = None) -> FastAPI:
             decode_responses=True,
         )
         artifact_store = ArtifactStore()
+        job_queue = RedisJobQueueProducer(redis_client)
         application.state.settings = resolved_settings
         application.state.db_engine = db_engine
         application.state.session_maker = session_maker
         application.state.redis = redis_client
         application.state.artifact_store = artifact_store
+        application.state.job_queue = job_queue
         application.state.idempotency_ttl_seconds = resolved_settings.idempotency_ttl_seconds
         application.state.idempotency_lock_ttl_seconds = (
             resolved_settings.idempotency_lock_ttl_seconds

@@ -12,6 +12,7 @@ members = [
     "agentreplay-api",
     "agentreplay-backend",
     "agentreplay-contracts",
+    "agentreplay-worker",
     "agentreplay-workspace",
 ]
 
@@ -68,6 +69,7 @@ dependencies = [
     { name = "boto3" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
+    { name = "redis" },
     { name = "sqlalchemy", extra = ["asyncio"] },
 ]
 
@@ -79,6 +81,7 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.35" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pydantic-settings", specifier = ">=2.6" },
+    { name = "redis", specifier = ">=5.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0" },
 ]
 
@@ -100,6 +103,27 @@ requires-dist = [
 ]
 
 [[package]]
+name = "agentreplay-worker"
+version = "0.1.0"
+source = { editable = "apps/worker" }
+dependencies = [
+    { name = "agentreplay-backend" },
+    { name = "agentreplay-contracts" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "redis" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "agentreplay-backend", editable = "backend" },
+    { name = "agentreplay-contracts", editable = "packages/contracts/python" },
+    { name = "pydantic", specifier = ">=2.7" },
+    { name = "pydantic-settings", specifier = ">=2.6" },
+    { name = "redis", specifier = ">=5.0" },
+]
+
+[[package]]
 name = "agentreplay-workspace"
 version = "0.1.0"
 source = { virtual = "." }
@@ -110,6 +134,7 @@ dev = [
     { name = "agentreplay-api" },
     { name = "agentreplay-backend" },
     { name = "agentreplay-contracts" },
+    { name = "agentreplay-worker" },
     { name = "httpx" },
     { name = "mypy" },
     { name = "pytest" },
@@ -127,6 +152,7 @@ dev = [
     { name = "agentreplay-api", editable = "apps/api" },
     { name = "agentreplay-backend", editable = "backend" },
     { name = "agentreplay-contracts", editable = "packages/contracts/python" },
+    { name = "agentreplay-worker", editable = "apps/worker" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "mypy", specifier = ">=1.14.0" },
     { name = "pytest", specifier = ">=8.3.0" },
