@@ -35,5 +35,7 @@ jobs:
       - name: Run strict mypy typecheck
         run: make typecheck-python
 
-      - name: Run Python contract validator and pytest
-        run: make test-python
+      - name: Run Python contract validator and 90% SDK coverage gate
+        run: |
+          uv run agentreplay-validate-contracts
+          uv run pytest packages/python-sdk/tests/ -v --cov=agentreplay --cov-report=term-missing --cov-fail-under=90

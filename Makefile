@@ -40,10 +40,9 @@ test: test-python test-ts
 
 test-python:
 	uv run agentreplay-validate-contracts
-	@if [ -n "$$(find tests packages apps -path '*/tests/*.py' -o -path 'tests/*.py' 2>/dev/null | head -n 1)" ]; then \
-		uv run pytest; \
-	else \
-		echo "No pytest files found yet; skipping pytest."; \
+	uv run pytest packages/python-sdk/tests/ --cov=agentreplay --cov-report=term-missing --cov-fail-under=90
+	@if [ -n "$$(find tests -name '*.py' -print -quit 2>/dev/null)" ]; then \
+		uv run pytest tests; \
 	fi
 
 test-ts:
