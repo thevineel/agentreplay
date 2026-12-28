@@ -15,6 +15,32 @@ export function formatExactDurationMs(durationMs: number | null | undefined): st
   return `${Math.round(durationMs).toLocaleString()} ms`;
 }
 
+export function formatSubMsDuration(durationMs: number | null | undefined): string {
+  if (durationMs === null || durationMs === undefined || Number.isNaN(durationMs)) {
+    return "—";
+  }
+  if (durationMs > 0 && durationMs < 1) {
+    return `${durationMs.toFixed(2)} ms`;
+  }
+  if (durationMs < 1000) {
+    return `${Math.round(durationMs)} ms`;
+  }
+  return `${(durationMs / 1000).toFixed(2)} s`;
+}
+
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || Number.isNaN(bytes) || bytes < 0) {
+    return "0 B";
+  }
+  if (bytes < 1024) {
+    return `${Math.round(bytes)} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 export function formatTokens(tokens: number | null | undefined): string {
   if (tokens === null || tokens === undefined || Number.isNaN(tokens)) {
     return "0";
