@@ -4,3 +4,5 @@ packages:
   - "packages/contracts/typescript"
 allowBuilds:
   esbuild: true
+overrides:
+  "postcss": ">=8.5.18"
