@@ -13,6 +13,7 @@ dev = [
   "agentreplay-api",
   "agentreplay-backend",
   "agentreplay-contracts",
+  "agentreplay-replay-engine",
   "agentreplay-worker",
   "httpx>=0.27",
   "ruff>=0.9.0",
@@ -31,6 +32,7 @@ agentreplay = { workspace = true }
 agentreplay-api = { workspace = true }
 agentreplay-backend = { workspace = true }
 agentreplay-contracts = { workspace = true }
+agentreplay-replay-engine = { workspace = true }
 agentreplay-worker = { workspace = true }
 
 [tool.uv.workspace]
@@ -38,10 +40,10 @@ agentreplay-worker = { workspace = true }
 members = [
   "packages/contracts/python",
   "packages/python-sdk",
+  "packages/replay-engine",
   "backend",
   "apps/api",
   "apps/worker",
-  # "packages/replay-engine",
 ]
 
 [tool.ruff]
@@ -76,7 +78,14 @@ ignore = [
 "backend/tests/**" = ["S101", "S105", "S106", "ANN"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["agentreplay", "agentreplay_api", "agentreplay_contracts", "apps", "backend"]
+known-first-party = [
+  "agentreplay",
+  "agentreplay_api",
+  "agentreplay_contracts",
+  "agentreplay_replay",
+  "apps",
+  "backend",
+]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -86,7 +95,13 @@ docstring-code-format = true
 [tool.mypy]
 python_version = "3.12"
 explicit_package_bases = true
-mypy_path = [".", "apps/api", "packages/contracts/python/src", "packages/python-sdk/src"]
+mypy_path = [
+  ".",
+  "apps/api",
+  "packages/contracts/python/src",
+  "packages/python-sdk/src",
+  "packages/replay-engine/src",
+]
 strict = true
 warn_unreachable = true
 warn_redundant_casts = true
@@ -112,7 +127,14 @@ ignore_missing_imports = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["."]
-testpaths = ["tests", "packages/python-sdk/tests", "backend/tests", "apps/api/tests", "apps/worker/tests"]
+testpaths = [
+  "tests",
+  "packages/python-sdk/tests",
+  "packages/replay-engine/tests",
+  "backend/tests",
+  "apps/api/tests",
+  "apps/worker/tests",
+]
 addopts = "-ra --strict-markers --strict-config"
 filterwarnings = ["error"]
 

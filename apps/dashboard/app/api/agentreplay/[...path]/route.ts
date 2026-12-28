@@ -69,10 +69,14 @@ async function proxyRequest(
     const responseHeaders = new Headers();
     const upstreamType = upstreamResponse.headers.get("content-type");
     if (upstreamType) responseHeaders.set("content-type", upstreamType);
+    const upstreamDisp = upstreamResponse.headers.get("content-disposition");
+    if (upstreamDisp) responseHeaders.set("content-disposition", upstreamDisp);
     const upstreamReqId = upstreamResponse.headers.get("x-request-id");
     if (upstreamReqId) responseHeaders.set("x-request-id", upstreamReqId);
     const upstreamSha = upstreamResponse.headers.get("x-artifact-sha256");
     if (upstreamSha) responseHeaders.set("x-artifact-sha256", upstreamSha);
+    const upstreamBundleSha = upstreamResponse.headers.get("x-bundle-sha256");
+    if (upstreamBundleSha) responseHeaders.set("x-bundle-sha256", upstreamBundleSha);
 
     const payload = await upstreamResponse.arrayBuffer();
     return new NextResponse(payload, {

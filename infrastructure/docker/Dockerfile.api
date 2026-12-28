@@ -12,6 +12,8 @@ COPY packages/contracts/python ./packages/contracts/python
 COPY packages/contracts/schemas ./packages/contracts/schemas
 COPY packages/python-sdk/pyproject.toml ./packages/python-sdk/pyproject.toml
 COPY packages/python-sdk/src ./packages/python-sdk/src
+COPY packages/replay-engine/pyproject.toml ./packages/replay-engine/pyproject.toml
+COPY packages/replay-engine/src ./packages/replay-engine/src
 COPY backend ./backend
 COPY apps/api ./apps/api
 COPY apps/worker/pyproject.toml apps/worker/__init__.py ./apps/worker/
@@ -36,6 +38,8 @@ ENV PATH="/app/.venv/bin:$PATH" \
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/packages/contracts/python /app/packages/contracts/python
 COPY --from=builder /app/packages/contracts/schemas /app/packages/contracts/schemas
+COPY --from=builder /app/packages/python-sdk/src /app/packages/python-sdk/src
+COPY --from=builder /app/packages/replay-engine/src /app/packages/replay-engine/src
 COPY --from=builder /app/backend /app/backend
 COPY --from=builder /app/apps/api /app/apps/api
 COPY alembic.ini /app/alembic.ini

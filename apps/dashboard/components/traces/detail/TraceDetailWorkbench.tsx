@@ -29,7 +29,6 @@ import {
   projectVisibleRows,
 } from "@/lib/trace-tree";
 import type {
-  ArtifactMetadataItem,
   EventRecordItem,
   SpanRecordItem,
   TraceSummaryItem,
@@ -55,7 +54,6 @@ export function TraceDetailWorkbench({ traceId }: TraceDetailWorkbenchProps) {
   const [trace, setTrace] = useState<TraceSummaryItem | null>(null);
   const [spans, setSpans] = useState<SpanRecordItem[]>([]);
   const [events, setEvents] = useState<EventRecordItem[]>([]);
-  const [artifacts, setArtifacts] = useState<ArtifactMetadataItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{
     message: string;
@@ -63,6 +61,8 @@ export function TraceDetailWorkbench({ traceId }: TraceDetailWorkbenchProps) {
     isAuth: boolean;
   } | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const [collapsedSpanIds, setCollapsedSpanIds] = useState<Set<string>>(
     () => new Set(),
@@ -80,19 +80,18 @@ export function TraceDetailWorkbench({ traceId }: TraceDetailWorkbenchProps) {
     async function load() {
       setLoading(true);
       setError(null);
+      setExportError(null);
       try {
-        const [traceRes, spansRes, eventsRes, artifactsRes] = await Promise.all([
+        const [traceRes, spansRes, eventsRes] = await Promise.all([
           apiClient.getTrace(traceId),
           apiClient.getTraceSpans(traceId),
           apiClient.getTraceEvents(traceId),
-          apiClient.getTraceArtifacts(traceId),
         ]);
         if (!active) return;
 
         setTrace(traceRes);
         setSpans(spansRes.items);
         setEvents(eventsRes.items);
-        setArtifacts(artifactsRes.items);
         setCollapsedSpanIds(new Set());
         setArtifactCache({});
 
@@ -280,28 +279,33 @@ export function TraceDetailWorkbench({ traceId }: TraceDetailWorkbenchProps) {
     }
   }, [handleJumpToSpan, tree.errorSpanIds]);
 
-  const handleExportJson = useCallback(() => {
-    if (!trace) return;
-    const bundle = {
-      schema_version: "1.0",
-      exported_at: new Date().toISOString(),
-      trace,
-      spans,
-      events,
-      artifacts,
-    };
-    const blob = new Blob([JSON.stringify(bundle, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `agentreplay-trace-${trace.trace_id}.json`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(url);
-  }, [artifacts, events, spans, trace]);
+  const handleExportJson = useCallback(async () => {
+    if (!trace || exporting) return;
+    setExporting(true);
+    setExportError(null);
+    try {
+      const bundle = await apiClient.downloadReplayBundle(trace.trace_id);
+      const blob = new Blob([bundle.content], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = bundle.filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setExportError(
+        err instanceof Error
+          ? err.message
+          : "Failed to export sanitized replay artifact.",
+      );
+    } finally {
+      setExporting(false);
+    }
+  }, [exporting, trace]);
 
   const handleCacheArtifact = useCallback((artifactId: string, content: unknown) => {
     setArtifactCache((prev) => ({ ...prev, [artifactId]: content }));
@@ -487,9 +491,32 @@ export function TraceDetailWorkbench({ traceId }: TraceDetailWorkbenchProps) {
         trace={trace}
         resolvedRootName={rootFallbackName}
         errorCount={tree.errorSpanIds.length}
+        exporting={exporting}
         onJumpToFirstError={handleJumpToFirstError}
         onExportJson={handleExportJson}
       />
+
+      {exportError ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 px-4 py-2.5 text-xs text-[#FCA5A5]"
+        >
+          <div className="flex items-center gap-2">
+            <AlertCircle
+              className="h-4 w-4 shrink-0 text-[#EF4444]"
+              aria-hidden="true"
+            />
+            <span>{exportError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExportError(null)}
+            className="text-[11px] font-medium text-[#FCA5A5] underline hover:text-white"
+          >
+            Dismiss
+          </button>
+        </div>
+      ) : null}
 
       {/* 3-Panel Workbench */}
       <div className="grid grid-cols-1 gap-4 lg:h-[calc(100vh-15.5rem)] lg:min-h-[460px] lg:grid-cols-12">

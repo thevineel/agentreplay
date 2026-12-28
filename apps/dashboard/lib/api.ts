@@ -205,6 +205,60 @@ export class AgentReplayClient {
       `/api/v1/traces/${encodeURIComponent(traceId)}/artifacts/${encodeURIComponent(artifactId)}`,
     );
   }
+
+  async downloadReplayBundle(traceId: string): Promise<{
+    filename: string;
+    content: string;
+    sha256: string | null;
+  }> {
+    const headers = new Headers();
+    headers.set("Accept", "application/json");
+    const localKey = getLocalWorkspaceApiKey();
+    if (localKey) {
+      headers.set("x-agentreplay-api-key", localKey);
+    }
+
+    const response = await fetch(
+      `${this.baseUrl}/api/v1/traces/${encodeURIComponent(traceId)}/replay-bundle`,
+      {
+        method: "GET",
+        cache: "no-store",
+        headers,
+      },
+    );
+
+    const content = await response.text();
+    if (!response.ok) {
+      let body: unknown = null;
+      if (content) {
+        try {
+          body = JSON.parse(content) as unknown;
+        } catch {
+          body = null;
+        }
+      }
+      if (isErrorEnvelope(body)) {
+        throw new AgentReplayAPIError({
+          status: response.status,
+          code: body.error.code,
+          message: body.error.message,
+          details: body.error.details,
+          requestId: body.error.request_id,
+        });
+      }
+      throw new AgentReplayAPIError({
+        status: response.status,
+        code: "HTTP_ERROR",
+        message: `Request failed with status ${response.status}`,
+      });
+    }
+
+    const disposition = response.headers.get("content-disposition") ?? "";
+    const match = /filename="([^"]+)"/.exec(disposition);
+    const filename = match?.[1] ?? `${traceId}.agentreplay.json`;
+    const sha256 = response.headers.get("x-bundle-sha256");
+    return { filename, content, sha256 };
+  }
 }
 
 export const apiClient = new AgentReplayClient();

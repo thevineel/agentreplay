@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import uuid
-from datetime import datetime
+from collections import defaultdict
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -11,8 +15,20 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from agentreplay_api.dependencies.auth import get_request_db_session, require_scopes
-from agentreplay_api.errors import ErrorResponse
-from agentreplay_contracts.models import ExecutionStatus, SpanKind
+from agentreplay_api.errors import AgentReplayAPIError, ErrorResponse
+from agentreplay_contracts.models import (
+    DependencySource,
+    ErrorDetail,
+    ExecutionStatus,
+    RedactionSummary,
+    ReplayProvenance,
+    SpanKind,
+    TokenUsage,
+)
+from agentreplay_contracts.models import Event as ContractEvent
+from agentreplay_contracts.models import Span as ContractSpan
+from agentreplay_contracts.models import Trace as ContractTrace
+from agentreplay_replay import ReplayBundleExporter
 from backend.database.models import Artifact, Event, Span
 from backend.repositories.traces import (
     SummaryWindow,
@@ -480,5 +496,182 @@ async def download_trace_artifact(
         headers={
             "ETag": f'"{artifact.sha256_checksum}"',
             "X-Artifact-SHA256": artifact.sha256_checksum,
+        },
+    )
+
+
+def _dt_to_utc_iso(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _normalize_redaction_summary(raw: Mapping[str, object]) -> RedactionSummary:
+    raw_rules = raw.get("rules_applied")
+    rules: tuple[str, ...] = ()
+    if isinstance(raw_rules, list | tuple):
+        rules = tuple(sorted({str(r).strip() for r in raw_rules if r and str(r).strip()}))
+    raw_fields = raw.get("fields_redacted", 0)
+    fields_count = (
+        int(raw_fields)
+        if isinstance(raw_fields, int | float) and not isinstance(raw_fields, bool)
+        else 0
+    )
+    raw_strategy = raw.get("strategy")
+    strategy = str(raw_strategy) if isinstance(raw_strategy, str) and raw_strategy else None
+    return RedactionSummary(
+        redacted=bool(raw.get("redacted", True)),
+        fields_redacted=max(0, fields_count),
+        rules_applied=rules,
+        strategy=strategy,
+    )
+
+
+def _normalize_provenance(raw: Mapping[str, object]) -> ReplayProvenance:
+    raw_source = raw.get("dependency_source", DependencySource.RECORDED.value)
+    try:
+        dep_source = DependencySource(str(raw_source))
+    except ValueError:
+        dep_source = DependencySource.RECORDED
+    raw_source_span = raw.get("source_span_id")
+    source_span_id = (
+        str(raw_source_span) if isinstance(raw_source_span, str) and raw_source_span else None
+    )
+    return ReplayProvenance(dependency_source=dep_source, source_span_id=source_span_id)
+
+
+def _build_contract_trace(
+    record: TraceSummaryRecord,
+    spans: list[Span],
+    events: list[Event],
+) -> ContractTrace:
+    if not spans:
+        raise AgentReplayAPIError(
+            status_code=422,
+            code="empty_trace",
+            message=f"Trace {record.trace.id} contains no spans to export.",
+        )
+
+    events_by_span: dict[uuid.UUID, list[ContractEvent]] = defaultdict(list)
+    for evt in events:
+        events_by_span[evt.span_id].append(
+            ContractEvent.model_validate(
+                {
+                    "event_id": str(evt.id),
+                    "span_id": str(evt.span_id),
+                    "event_type": evt.event_type,
+                    "timestamp": _dt_to_utc_iso(evt.timestamp),
+                    "payload": evt.payload,
+                    "attributes": dict(evt.attributes),
+                }
+            )
+        )
+
+    contract_spans: list[ContractSpan] = []
+    for span in spans:
+        usage = TokenUsage.model_validate(span.usage) if span.usage is not None else None
+        error = ErrorDetail.model_validate(span.error) if span.error is not None else None
+        contract_spans.append(
+            ContractSpan.model_validate(
+                {
+                    "span_id": str(span.id),
+                    "trace_id": str(span.trace_id),
+                    "parent_span_id": str(span.parent_span_id) if span.parent_span_id else None,
+                    "kind": span.kind,
+                    "name": span.name,
+                    "status": span.status,
+                    "started_at": _dt_to_utc_iso(span.started_at),
+                    "ended_at": _dt_to_utc_iso(span.ended_at) if span.ended_at else None,
+                    "duration_ms": span.duration_ms,
+                    "attributes": dict(span.attributes),
+                    "provider": span.provider,
+                    "model": span.model,
+                    "usage": usage,
+                    "input": span.input_payload,
+                    "output": span.output_payload,
+                    "error": error,
+                    "events": events_by_span.get(span.id, ()),
+                    "replay_provenance": _normalize_provenance(span.replay_provenance),
+                }
+            )
+        )
+
+    trace_row = record.trace
+    return ContractTrace.model_validate(
+        {
+            "schema_version": "1.0",
+            "trace_id": str(trace_row.id),
+            "project_id": str(trace_row.project_id),
+            "session_id": str(trace_row.session_id) if trace_row.session_id else None,
+            "status": trace_row.status,
+            "started_at": _dt_to_utc_iso(trace_row.started_at),
+            "ended_at": _dt_to_utc_iso(trace_row.ended_at) if trace_row.ended_at else None,
+            "root_span_id": str(trace_row.root_span_id),
+            "spans": tuple(contract_spans),
+            "resource_attributes": dict(trace_row.resource_attributes),
+            "redaction_summary": _normalize_redaction_summary(trace_row.redaction_summary),
+        }
+    )
+
+
+@router.get(
+    "/{trace_id}/replay-bundle",
+    responses=_READ_ERROR_RESPONSES,
+    summary="Export sanitized portable .agentreplay.json replay bundle",
+)
+async def download_trace_replay_bundle(
+    trace_id: uuid.UUID,
+    auth: Annotated[AuthContext, _READ_AUTH],
+    session: Annotated[AsyncSession, Depends(get_request_db_session)],
+    repo: Annotated[TraceRepository, Depends(get_trace_repository)],
+    store: Annotated[ArtifactStore, Depends(get_artifact_store)],
+) -> Response:
+    """Dereference MinIO artifacts, sanitize via Redactor, and export `.agentreplay.json`."""
+    record = await repo.get_trace_summary(
+        session,
+        project_id=auth.project_id,
+        trace_id=trace_id,
+    )
+    spans = await repo.list_trace_spans(
+        session,
+        project_id=auth.project_id,
+        trace_id=trace_id,
+    )
+    events = await repo.list_trace_events(
+        session,
+        project_id=auth.project_id,
+        trace_id=trace_id,
+    )
+    artifacts = await repo.list_trace_artifacts(
+        session,
+        project_id=auth.project_id,
+        trace_id=trace_id,
+    )
+
+    raw_artifacts: dict[str, bytes] = {}
+    if artifacts:
+        fetched_bytes = await asyncio.gather(
+            *(
+                store.get_artifact_bytes(
+                    object_key=art.object_key,
+                    expected_sha256=art.sha256_checksum,
+                )
+                for art in artifacts
+            )
+        )
+        for art, payload_bytes in zip(artifacts, fetched_bytes, strict=True):
+            raw_artifacts[str(art.id)] = payload_bytes
+
+    contract_trace = _build_contract_trace(record, spans, events)
+    bundle = ReplayBundleExporter().export(contract_trace, raw_artifacts=raw_artifacts)
+    encoded = json.dumps(
+        bundle.model_dump(mode="json"),
+        indent=2,
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return Response(
+        content=encoded,
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{trace_id}.agentreplay.json"',
+            "X-Bundle-SHA256": bundle.bundle_sha256,
         },
     )

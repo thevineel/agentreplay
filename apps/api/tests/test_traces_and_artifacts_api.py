@@ -708,3 +708,66 @@ async def test_overview_summary_metrics_windows_and_tenant_isolation(
     assert tenant_b.status_code == 200
     assert tenant_b.json()["total_traces"] == 0
     assert tenant_b.json()["recent_failures"] == []
+
+
+async def test_replay_bundle_export_dereferences_minio_and_enforces_tenant_isolation(
+    read_api_env: ReadApiEnv,
+) -> None:
+    """Verify GET /api/v1/traces/{id}/replay-bundle dereferences MinIO, redacts, and isolates tenants."""
+    from agentreplay_replay import ReplayBundleLoader
+
+    client, _, tenant, _ = read_api_env
+    now = datetime(2026, 12, 28, 9, 0, 0, tzinfo=UTC)
+
+    large_prompt = {
+        "records": [{"idx": i, "content": "Z" * 180} for i in range(150)],
+        "authorization": "Bearer leaked-secret-inside-minio",
+        "email": "secret.customer@example.com",
+    }
+    trace_id, _, _, payload = _make_trace_payload(
+        project_id=tenant.project_a_id,
+        started_at=now,
+        status="error",
+        large_output=large_prompt,
+    )
+
+    ingest_resp = await client.post(
+        "/api/v1/traces",
+        json=payload,
+        headers=_auth(tenant.key_a_full),
+    )
+    assert ingest_resp.status_code == 201
+
+    bundle_resp = await client.get(
+        f"/api/v1/traces/{trace_id}/replay-bundle",
+        headers=_auth(tenant.key_a_full),
+    )
+    assert bundle_resp.status_code == 200
+    assert (
+        bundle_resp.headers["Content-Disposition"]
+        == f'attachment; filename="{trace_id}.agentreplay.json"'
+    )
+    assert "X-Bundle-SHA256" in bundle_resp.headers
+
+    raw_json = bundle_resp.text
+    assert "leaked-secret-inside-minio" not in raw_json
+    assert "secret.customer@example.com" not in raw_json
+
+    loaded_bundle = ReplayBundleLoader().load_dict(bundle_resp.json())
+    assert loaded_bundle.bundle_sha256 == bundle_resp.headers["X-Bundle-SHA256"]
+    assert loaded_bundle.redacted is True
+    assert len(loaded_bundle.inline_artifacts) == 1
+    assert len(loaded_bundle.dependency_manifest) == 1
+
+    # Write-only key -> 403; cross-tenant key -> 404.
+    forbidden = await client.get(
+        f"/api/v1/traces/{trace_id}/replay-bundle",
+        headers=_auth(tenant.key_a_write_only),
+    )
+    assert forbidden.status_code == 403
+
+    cross_tenant = await client.get(
+        f"/api/v1/traces/{trace_id}/replay-bundle",
+        headers=_auth(tenant.key_b_full),
+    )
+    assert cross_tenant.status_code == 404

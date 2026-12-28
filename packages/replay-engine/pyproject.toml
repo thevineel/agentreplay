@@ -1,0 +1,18 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentreplay-replay-engine"
+version = "0.1.0"
+description = "Deterministic replay bundle format, canonical hashing, fixture store, and safety guardrails for AgentReplay."
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = [
+  "pydantic>=2.7",
+  "agentreplay-contracts",
+  "agentreplay",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentreplay_replay"]

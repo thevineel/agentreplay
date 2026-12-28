@@ -17,6 +17,7 @@ interface TraceDetailHeaderProps {
   trace: TraceSummaryItem;
   resolvedRootName: string | null;
   errorCount: number;
+  exporting?: boolean;
   onJumpToFirstError: () => void;
   onExportJson: () => void;
 }
@@ -25,6 +26,7 @@ export function TraceDetailHeader({
   trace,
   resolvedRootName,
   errorCount,
+  exporting = false,
   onJumpToFirstError,
   onExportJson,
 }: TraceDetailHeaderProps) {
@@ -83,10 +85,11 @@ export function TraceDetailHeader({
           <button
             type="button"
             onClick={onExportJson}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[#243047] bg-[#0B0F17] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] transition-colors hover:border-[#00D9FF]/50 hover:text-[#F1F5F9]"
+            disabled={exporting}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#243047] bg-[#0B0F17] px-3 py-1.5 text-xs font-medium text-[#CBD5E1] transition-colors hover:border-[#00D9FF]/50 hover:text-[#F1F5F9] disabled:cursor-not-allowed disabled:opacity-60"
           >
             <Download className="h-3.5 w-3.5 text-[#00D9FF]" aria-hidden="true" />
-            <span>Export Trace JSON</span>
+            <span>{exporting ? "Exporting..." : "Export Replay Artifact"}</span>
           </button>
 
           <Link

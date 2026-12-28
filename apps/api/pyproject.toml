@@ -16,6 +16,7 @@ dependencies = [
   "pydantic-settings>=2.6",
   "agentreplay-backend",
   "agentreplay-contracts",
+  "agentreplay-replay-engine",
 ]
 
 [tool.hatch.build.targets.wheel]

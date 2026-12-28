@@ -50,6 +50,7 @@ test: test-python test-ts
 test-python:
 	uv run agentreplay-validate-contracts
 	uv run pytest packages/python-sdk/tests/ --cov=agentreplay --cov-report=term-missing --cov-fail-under=90
+	uv run pytest packages/replay-engine/tests/ -v --cov=agentreplay_replay --cov-report=term-missing --cov-fail-under=95
 	uv run pytest backend/tests apps/api/tests apps/worker/tests tests/integration --cov=backend --cov-report=term-missing --cov-fail-under=85
 
 test-ts:

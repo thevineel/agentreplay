@@ -474,4 +474,82 @@ describe("TraceDetailWorkbench", () => {
       "/traces",
     );
   });
+
+  it("downloads sanitized replay bundle from /replay-bundle when clicking Export Replay Artifact", async () => {
+    const { trace, spans, events } = makeSampleBundle();
+    const bundlePayload = JSON.stringify({
+      schema_version: "1.0",
+      bundle_id: "01940f2a-9999-7000-8000-000000000001",
+      exported_at: "2026-12-28T12:05:00.000Z",
+      bundle_sha256: "a".repeat(64),
+      redacted: true,
+      source_trace: trace,
+      inline_artifacts: {},
+      dependency_manifest: [],
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/api/v1/traces/${TRACE_ID}`)) {
+        return new Response(JSON.stringify(trace), { status: 200 });
+      }
+      if (url.endsWith(`/api/v1/traces/${TRACE_ID}/spans`)) {
+        return new Response(JSON.stringify({ trace_id: TRACE_ID, items: spans }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith(`/api/v1/traces/${TRACE_ID}/events`)) {
+        return new Response(JSON.stringify({ trace_id: TRACE_ID, items: events }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith(`/api/v1/traces/${TRACE_ID}/replay-bundle`)) {
+        return new Response(bundlePayload, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Disposition": `attachment; filename="${TRACE_ID}.agentreplay.json"`,
+            "X-Bundle-SHA256": "a".repeat(64),
+          },
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const createObjectUrlSpy = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:http://localhost:3000/replay-bundle");
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => undefined);
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    try {
+      render(<TraceDetailWorkbench traceId={TRACE_ID} />);
+      const exportBtn = await screen.findByRole("button", {
+        name: /Export Replay Artifact/i,
+      });
+
+      fireEvent.click(exportBtn);
+
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledWith(
+          `/api/agentreplay/api/v1/traces/${TRACE_ID}/replay-bundle`,
+          expect.objectContaining({ method: "GET" }),
+        );
+      });
+      await waitFor(() => {
+        expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+        expect(clickSpy).toHaveBeenCalledTimes(1);
+        expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      createObjectUrlSpy.mockRestore();
+      revokeObjectUrlSpy.mockRestore();
+      clickSpy.mockRestore();
+    }
+  });
 });
