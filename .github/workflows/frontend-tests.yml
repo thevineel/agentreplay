@@ -35,5 +35,7 @@ jobs:
           pnpm run lint
           pnpm run typecheck
 
-      - name: Run TypeScript contract validator and tests
-        run: pnpm run test
+      - name: Run TypeScript contract validator, dashboard tests, and production build
+        run: |
+          pnpm run test
+          pnpm run build

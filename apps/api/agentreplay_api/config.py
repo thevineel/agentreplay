@@ -31,6 +31,14 @@ class APISettings(BaseSettings):
         ge=5,
         alias="IDEMPOTENCY_LOCK_TTL_SECONDS",
     )
+    cors_origins: str = Field(
+        default="http://localhost:3000,http://127.0.0.1:3000",
+        alias="CORS_ORIGINS",
+    )
+
+    def parsed_cors_origins(self) -> list[str]:
+        """Parse comma-separated CORS_ORIGINS into non-empty origin strings."""
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
 
 @lru_cache(maxsize=1)
