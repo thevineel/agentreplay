@@ -1,13 +1,16 @@
-"""Async SQLAlchemy repository for tenant-isolated trace, span, and event ingestion."""
+"""Async SQLAlchemy repository for tenant-isolated trace ingestion and cursor-paginated queries."""
 
 from __future__ import annotations
 
+import base64
+import json
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import String, and_, cast, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,11 +26,11 @@ from agentreplay_contracts.models import (
 from agentreplay_contracts.models import (
     Trace as ContractTrace,
 )
-from backend.database.models import Event, Span, Trace
+from backend.database.models import Artifact, Event, Span, Trace
 
 
 class ResourceNotFoundError(Exception):
-    """Raised when a parent trace or span is missing or belongs to another tenant."""
+    """Raised when a trace, span, or artifact is missing or belongs to another tenant."""
 
     def __init__(self, message: str, code: str = "not_found") -> None:
         super().__init__(message)
@@ -44,6 +47,15 @@ class ConflictError(Exception):
         self.message = message
 
 
+class InvalidCursorError(Exception):
+    """Raised when a caller supplies a malformed pagination cursor."""
+
+    def __init__(self, message: str = "Invalid pagination cursor.") -> None:
+        super().__init__(message)
+        self.code = "invalid_cursor"
+        self.message = message
+
+
 @dataclass(frozen=True, slots=True)
 class PersistedTraceSummary:
     """Summary returned by TraceRepository after persisting a trace."""
@@ -57,6 +69,38 @@ class PersistedTraceSummary:
     estimated_cost_usd: float | None
 
 
+@dataclass(frozen=True, slots=True)
+class TraceListFilters:
+    """Filter parameters for keyset-paginated trace listing."""
+
+    status: ExecutionStatus | None = None
+    session_id: uuid.UUID | None = None
+    model: str | None = None
+    search: str | None = None
+    started_after: datetime | None = None
+    started_before: datetime | None = None
+    min_duration_ms: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class TraceSummaryRecord:
+    """Detailed trace record plus aggregated span and error counts."""
+
+    trace: Trace
+    span_count: int
+    error_count: int
+    duration_ms: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class TraceListPage:
+    """Keyset-paginated slice of traces for a single project."""
+
+    items: tuple[TraceSummaryRecord, ...]
+    next_cursor: str | None
+    has_more: bool
+
+
 def parse_utc_timestamp(value: str) -> datetime:
     """Parse an ISO-8601 UTC timestamp string (supporting up to 9 fractional digits)."""
     normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
@@ -67,6 +111,46 @@ def parse_utc_timestamp(value: str) -> datetime:
         tz = tail[tz_idx:]
         normalized = f"{head}.{frac[:6].ljust(6, '0')}{tz}"
     return datetime.fromisoformat(normalized).astimezone(UTC)
+
+
+def encode_trace_cursor(started_at: datetime, trace_id: uuid.UUID) -> str:
+    """Encode `(started_at, id)` as an opaque URL-safe base64 keyset cursor."""
+    payload = json.dumps(
+        {
+            "started_at": started_at.astimezone(UTC).isoformat(),
+            "id": str(trace_id),
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+
+
+def decode_trace_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
+    """Decode and validate an opaque keyset pagination cursor."""
+    cleaned = cursor.strip()
+    if not cleaned:
+        raise InvalidCursorError("Pagination cursor cannot be empty.")
+    padded = cleaned + "=" * (-len(cleaned) % 4)
+    try:
+        raw_bytes = base64.urlsafe_b64decode(padded.encode("ascii"))
+        data = json.loads(raw_bytes.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise InvalidCursorError()
+        started_raw = data.get("started_at")
+        id_raw = data.get("id")
+        if not isinstance(started_raw, str) or not isinstance(id_raw, str):
+            raise InvalidCursorError()
+        parsed_dt = datetime.fromisoformat(started_raw)
+        if parsed_dt.tzinfo is None:
+            parsed_dt = parsed_dt.replace(tzinfo=UTC)
+        else:
+            parsed_dt = parsed_dt.astimezone(UTC)
+        parsed_id = uuid.UUID(id_raw)
+    except InvalidCursorError:
+        raise
+    except (ValueError, TypeError, UnicodeDecodeError) as exc:
+        raise InvalidCursorError() from exc
+    return parsed_dt, parsed_id
 
 
 def _serialize_payload(value: object) -> object:
@@ -97,11 +181,32 @@ def _compute_trace_aggregates(
     return effective_status, total_tokens, (round(total_cost, 10) if has_cost else None)
 
 
-def _build_span_orm(contract_span: ContractSpan) -> tuple[Span, list[Event]]:
+def _compute_duration_ms(started_at: datetime, ended_at: datetime | None) -> float | None:
+    if ended_at is None:
+        return None
+    delta_ms = (ended_at - started_at).total_seconds() * 1000.0
+    return round(max(0.0, delta_ms), 3)
+
+
+def _build_span_orm(
+    contract_span: ContractSpan,
+    *,
+    input_override: object | None = None,
+    output_override: object | None = None,
+    has_input_override: bool = False,
+    has_output_override: bool = False,
+) -> tuple[Span, list[Event]]:
     span_id = uuid.UUID(contract_span.span_id)
     trace_id = uuid.UUID(contract_span.trace_id)
     parent_span_id = (
         uuid.UUID(contract_span.parent_span_id) if contract_span.parent_span_id else None
+    )
+
+    resolved_input = (
+        input_override if has_input_override else _serialize_payload(contract_span.input)
+    )
+    resolved_output = (
+        output_override if has_output_override else _serialize_payload(contract_span.output)
     )
 
     span_row = Span(
@@ -117,8 +222,8 @@ def _build_span_orm(contract_span: ContractSpan) -> tuple[Span, list[Event]]:
         ended_at=parse_utc_timestamp(contract_span.ended_at) if contract_span.ended_at else None,
         duration_ms=contract_span.duration_ms,
         attributes=dict(contract_span.attributes),
-        input_payload=_serialize_payload(contract_span.input),
-        output_payload=_serialize_payload(contract_span.output),
+        input_payload=resolved_input,
+        output_payload=resolved_output,
         usage=contract_span.usage.model_dump(mode="json") if contract_span.usage else None,
         error=contract_span.error.model_dump(mode="json") if contract_span.error else None,
         replay_provenance=contract_span.replay_provenance.model_dump(mode="json"),
@@ -139,7 +244,63 @@ def _build_span_orm(contract_span: ContractSpan) -> tuple[Span, list[Event]]:
 
 
 class TraceRepository:
-    """Tenant-scoped SQLAlchemy persistence operations for telemetry ingestion."""
+    """Tenant-scoped SQLAlchemy persistence and query operations for telemetry."""
+
+    async def verify_traces_owned(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        trace_ids: set[uuid.UUID],
+    ) -> dict[uuid.UUID, Trace]:
+        """Verify all target trace_ids belong to `project_id` and return a map by trace_id."""
+        if not trace_ids:
+            return {}
+        existing_traces = list(
+            await session.scalars(
+                select(Trace).where(
+                    Trace.project_id == project_id,
+                    Trace.id.in_(trace_ids),
+                )
+            )
+        )
+        traces_by_id = {t.id: t for t in existing_traces}
+        missing = sorted(str(tid) for tid in trace_ids if tid not in traces_by_id)
+        if missing:
+            raise ResourceNotFoundError(
+                message=f"Trace(s) not found in authenticated project: {', '.join(missing)}.",
+                code="trace_not_found",
+            )
+        return traces_by_id
+
+    async def verify_spans_owned(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        span_ids: set[uuid.UUID],
+    ) -> dict[uuid.UUID, uuid.UUID]:
+        """Verify all target span_ids belong to `project_id`, returning {span_id: trace_id}."""
+        if not span_ids:
+            return {}
+        rows = (
+            await session.execute(
+                select(Span.id, Span.trace_id)
+                .join(Trace, Trace.id == Span.trace_id)
+                .where(
+                    Trace.project_id == project_id,
+                    Span.id.in_(span_ids),
+                )
+            )
+        ).all()
+        owned = {row.id: row.trace_id for row in rows}
+        missing = sorted(str(sid) for sid in span_ids if sid not in owned)
+        if missing:
+            raise ResourceNotFoundError(
+                message=f"Span(s) not found in authenticated project: {', '.join(missing)}.",
+                code="span_not_found",
+            )
+        return owned
 
     async def insert_traces(
         self,
@@ -147,9 +308,14 @@ class TraceRepository:
         *,
         project_id: uuid.UUID,
         traces: tuple[ContractTrace, ...],
+        span_payload_overrides: dict[uuid.UUID, tuple[object | None, object | None]] | None = None,
+        event_payload_overrides: dict[uuid.UUID, object | None] | None = None,
+        artifacts: Sequence[Artifact] = (),
     ) -> list[PersistedTraceSummary]:
         """Persist one or more validated contract traces bound strictly to `project_id`."""
         summaries: list[PersistedTraceSummary] = []
+        span_overrides = span_payload_overrides or {}
+        event_overrides = event_payload_overrides or {}
 
         for trace in traces:
             effective_status, total_tokens, estimated_cost_usd = _compute_trace_aggregates(
@@ -174,7 +340,18 @@ class TraceRepository:
 
             event_total = 0
             for contract_span in trace.spans:
-                span_row, event_rows = _build_span_orm(contract_span)
+                span_uuid = uuid.UUID(contract_span.span_id)
+                override_pair = span_overrides.get(span_uuid)
+                span_row, event_rows = _build_span_orm(
+                    contract_span,
+                    input_override=override_pair[0] if override_pair is not None else None,
+                    output_override=override_pair[1] if override_pair is not None else None,
+                    has_input_override=override_pair is not None,
+                    has_output_override=override_pair is not None,
+                )
+                for event_row in event_rows:
+                    if event_row.id in event_overrides:
+                        event_row.payload = event_overrides[event_row.id]
                 session.add(span_row)
                 session.add_all(event_rows)
                 event_total += len(event_rows)
@@ -190,6 +367,9 @@ class TraceRepository:
                     estimated_cost_usd=estimated_cost_usd,
                 )
             )
+
+        if artifacts:
+            session.add_all(list(artifacts))
 
         try:
             await session.flush()
@@ -207,24 +387,17 @@ class TraceRepository:
         *,
         project_id: uuid.UUID,
         spans: tuple[ContractSpan, ...],
+        span_payload_overrides: dict[uuid.UUID, tuple[object | None, object | None]] | None = None,
+        event_payload_overrides: dict[uuid.UUID, object | None] | None = None,
+        artifacts: Sequence[Artifact] = (),
     ) -> tuple[int, int]:
         """Append spans (and nested events) after verifying every target trace belongs to `project_id`."""
         trace_ids = {uuid.UUID(span.trace_id) for span in spans}
-        existing_traces = list(
-            await session.scalars(
-                select(Trace).where(
-                    Trace.project_id == project_id,
-                    Trace.id.in_(trace_ids),
-                )
-            )
+        traces_by_id = await self.verify_traces_owned(
+            session,
+            project_id=project_id,
+            trace_ids=trace_ids,
         )
-        traces_by_id = {t.id: t for t in existing_traces}
-        missing_trace_ids = sorted(str(tid) for tid in trace_ids if tid not in traces_by_id)
-        if missing_trace_ids:
-            raise ResourceNotFoundError(
-                message=f"Trace(s) not found in authenticated project: {', '.join(missing_trace_ids)}.",
-                code="trace_not_found",
-            )
 
         # Verify non-null parent_span_id belongs either to this batch (same trace) or DB (same trace).
         incoming_span_trace: dict[uuid.UUID, uuid.UUID] = {
@@ -265,9 +438,22 @@ class TraceRepository:
                     code="parent_span_not_found",
                 )
 
+        span_overrides = span_payload_overrides or {}
+        event_overrides = event_payload_overrides or {}
         events_count = 0
         for contract_span in spans:
-            span_row, event_rows = _build_span_orm(contract_span)
+            span_uuid = uuid.UUID(contract_span.span_id)
+            override_pair = span_overrides.get(span_uuid)
+            span_row, event_rows = _build_span_orm(
+                contract_span,
+                input_override=override_pair[0] if override_pair is not None else None,
+                output_override=override_pair[1] if override_pair is not None else None,
+                has_input_override=override_pair is not None,
+                has_output_override=override_pair is not None,
+            )
+            for event_row in event_rows:
+                if event_row.id in event_overrides:
+                    event_row.payload = event_overrides[event_row.id]
             session.add(span_row)
             session.add_all(event_rows)
             events_count += len(event_rows)
@@ -288,6 +474,9 @@ class TraceRepository:
                 if trace_row.ended_at is None or candidate_end > trace_row.ended_at:
                     trace_row.ended_at = candidate_end
 
+        if artifacts:
+            session.add_all(list(artifacts))
+
         try:
             await session.flush()
         except IntegrityError as exc:
@@ -304,38 +493,36 @@ class TraceRepository:
         *,
         project_id: uuid.UUID,
         events: tuple[ContractEvent, ...],
+        event_payload_overrides: dict[uuid.UUID, object | None] | None = None,
+        artifacts: Sequence[Artifact] = (),
     ) -> int:
         """Append execution events after verifying every target span belongs to `project_id`."""
         span_ids = {uuid.UUID(evt.span_id) for evt in events}
-        owned_span_ids = set(
-            await session.scalars(
-                select(Span.id)
-                .join(Trace, Trace.id == Span.trace_id)
-                .where(
-                    Trace.project_id == project_id,
-                    Span.id.in_(span_ids),
+        await self.verify_spans_owned(session, project_id=project_id, span_ids=span_ids)
+        event_overrides = event_payload_overrides or {}
+
+        event_rows: list[Event] = []
+        for evt in events:
+            evt_uuid = uuid.UUID(evt.event_id)
+            resolved_payload = (
+                event_overrides[evt_uuid]
+                if evt_uuid in event_overrides
+                else _serialize_payload(evt.payload)
+            )
+            event_rows.append(
+                Event(
+                    id=evt_uuid,
+                    span_id=uuid.UUID(evt.span_id),
+                    event_type=evt.event_type,
+                    timestamp=parse_utc_timestamp(evt.timestamp),
+                    payload=resolved_payload,
+                    attributes=dict(evt.attributes),
                 )
             )
-        )
-        missing_span_ids = sorted(str(sid) for sid in span_ids if sid not in owned_span_ids)
-        if missing_span_ids:
-            raise ResourceNotFoundError(
-                message=f"Span(s) not found in authenticated project: {', '.join(missing_span_ids)}.",
-                code="span_not_found",
-            )
-
-        event_rows = [
-            Event(
-                id=uuid.UUID(evt.event_id),
-                span_id=uuid.UUID(evt.span_id),
-                event_type=evt.event_type,
-                timestamp=parse_utc_timestamp(evt.timestamp),
-                payload=_serialize_payload(evt.payload),
-                attributes=dict(evt.attributes),
-            )
-            for evt in events
-        ]
         session.add_all(event_rows)
+
+        if artifacts:
+            session.add_all(list(artifacts))
 
         try:
             await session.flush()
@@ -346,3 +533,230 @@ class TraceRepository:
             ) from exc
 
         return len(event_rows)
+
+    async def list_traces(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        limit: int = 25,
+        cursor: str | None = None,
+        filters: TraceListFilters | None = None,
+    ) -> TraceListPage:
+        """List tenant traces using keyset pagination ordered by `(started_at DESC, id DESC)`."""
+        resolved_filters = filters or TraceListFilters()
+        span_stats = (
+            select(
+                Span.trace_id.label("trace_id"),
+                func.count(Span.id).label("span_count"),
+                func.count(Span.id)
+                .filter(Span.status == ExecutionStatus.ERROR)
+                .label("error_count"),
+            )
+            .group_by(Span.trace_id)
+            .subquery()
+        )
+
+        stmt = (
+            select(
+                Trace,
+                func.coalesce(span_stats.c.span_count, 0).label("span_count"),
+                func.coalesce(span_stats.c.error_count, 0).label("error_count"),
+            )
+            .outerjoin(span_stats, span_stats.c.trace_id == Trace.id)
+            .where(Trace.project_id == project_id)
+        )
+
+        if resolved_filters.status is not None:
+            stmt = stmt.where(Trace.status == resolved_filters.status)
+        if resolved_filters.session_id is not None:
+            stmt = stmt.where(Trace.session_id == resolved_filters.session_id)
+        if resolved_filters.started_after is not None:
+            stmt = stmt.where(Trace.started_at >= resolved_filters.started_after)
+        if resolved_filters.started_before is not None:
+            stmt = stmt.where(Trace.started_at <= resolved_filters.started_before)
+        if resolved_filters.min_duration_ms is not None:
+            duration_expr = func.extract("epoch", Trace.ended_at - Trace.started_at) * 1000.0
+            stmt = stmt.where(
+                Trace.ended_at.is_not(None),
+                duration_expr >= resolved_filters.min_duration_ms,
+            )
+        if resolved_filters.model:
+            model_exists = exists(
+                select(Span.id).where(
+                    Span.trace_id == Trace.id,
+                    Span.model == resolved_filters.model,
+                )
+            )
+            stmt = stmt.where(model_exists)
+        if resolved_filters.search:
+            term = resolved_filters.search.strip()
+            if term:
+                span_name_exists = exists(
+                    select(Span.id).where(
+                        Span.trace_id == Trace.id,
+                        Span.name.ilike(f"%{term}%"),
+                    )
+                )
+                stmt = stmt.where(
+                    or_(
+                        cast(Trace.id, String).ilike(f"{term}%"),
+                        cast(Trace.session_id, String).ilike(f"{term}%"),
+                        span_name_exists,
+                    )
+                )
+
+        if cursor is not None:
+            cursor_started_at, cursor_id = decode_trace_cursor(cursor)
+            stmt = stmt.where(
+                or_(
+                    Trace.started_at < cursor_started_at,
+                    and_(
+                        Trace.started_at == cursor_started_at,
+                        Trace.id < cursor_id,
+                    ),
+                )
+            )
+
+        stmt = stmt.order_by(Trace.started_at.desc(), Trace.id.desc()).limit(limit + 1)
+        rows = (await session.execute(stmt)).all()
+
+        has_more = len(rows) > limit
+        page_rows = rows[:limit]
+        items = tuple(
+            TraceSummaryRecord(
+                trace=row[0],
+                span_count=int(row[1]),
+                error_count=int(row[2]),
+                duration_ms=_compute_duration_ms(row[0].started_at, row[0].ended_at),
+            )
+            for row in page_rows
+        )
+
+        next_cursor: str | None = None
+        if has_more and items:
+            last_trace = items[-1].trace
+            next_cursor = encode_trace_cursor(last_trace.started_at, last_trace.id)
+
+        return TraceListPage(items=items, next_cursor=next_cursor, has_more=has_more)
+
+    async def get_trace_summary(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        trace_id: uuid.UUID,
+    ) -> TraceSummaryRecord:
+        """Fetch a single trace and summary stats strictly scoped to `project_id`."""
+        span_stats = (
+            select(
+                Span.trace_id.label("trace_id"),
+                func.count(Span.id).label("span_count"),
+                func.count(Span.id)
+                .filter(Span.status == ExecutionStatus.ERROR)
+                .label("error_count"),
+            )
+            .where(Span.trace_id == trace_id)
+            .group_by(Span.trace_id)
+            .subquery()
+        )
+        stmt = (
+            select(
+                Trace,
+                func.coalesce(span_stats.c.span_count, 0).label("span_count"),
+                func.coalesce(span_stats.c.error_count, 0).label("error_count"),
+            )
+            .outerjoin(span_stats, span_stats.c.trace_id == Trace.id)
+            .where(Trace.id == trace_id, Trace.project_id == project_id)
+        )
+        row = (await session.execute(stmt)).one_or_none()
+        if row is None:
+            raise ResourceNotFoundError(
+                message=f"Trace {trace_id} not found.",
+                code="trace_not_found",
+            )
+        return TraceSummaryRecord(
+            trace=row[0],
+            span_count=int(row[1]),
+            error_count=int(row[2]),
+            duration_ms=_compute_duration_ms(row[0].started_at, row[0].ended_at),
+        )
+
+    async def list_trace_spans(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        trace_id: uuid.UUID,
+    ) -> list[Span]:
+        """Fetch all spans for a tenant trace ordered by `(started_at ASC, id ASC)`."""
+        await self.verify_traces_owned(session, project_id=project_id, trace_ids={trace_id})
+        stmt = (
+            select(Span)
+            .where(Span.trace_id == trace_id)
+            .order_by(Span.started_at.asc(), Span.id.asc())
+        )
+        return list(await session.scalars(stmt))
+
+    async def list_trace_events(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        trace_id: uuid.UUID,
+    ) -> list[Event]:
+        """Fetch all execution events across a tenant trace ordered by `timestamp ASC`."""
+        await self.verify_traces_owned(session, project_id=project_id, trace_ids={trace_id})
+        stmt = (
+            select(Event)
+            .join(Span, Span.id == Event.span_id)
+            .where(Span.trace_id == trace_id)
+            .order_by(Event.timestamp.asc(), Event.id.asc())
+        )
+        return list(await session.scalars(stmt))
+
+    async def list_trace_artifacts(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        trace_id: uuid.UUID,
+    ) -> list[Artifact]:
+        """Fetch all artifact metadata rows for a tenant trace."""
+        await self.verify_traces_owned(session, project_id=project_id, trace_ids={trace_id})
+        stmt = (
+            select(Artifact)
+            .join(Span, Span.id == Artifact.span_id)
+            .where(
+                Artifact.project_id == project_id,
+                Span.trace_id == trace_id,
+            )
+            .order_by(Artifact.created_at.asc(), Artifact.id.asc())
+        )
+        return list(await session.scalars(stmt))
+
+    async def get_trace_artifact(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        trace_id: uuid.UUID,
+        artifact_id: uuid.UUID,
+    ) -> Artifact:
+        """Fetch single artifact metadata strictly scoped by `project_id` and `trace_id`."""
+        stmt = (
+            select(Artifact)
+            .join(Span, Span.id == Artifact.span_id)
+            .where(
+                Artifact.id == artifact_id,
+                Artifact.project_id == project_id,
+                Span.trace_id == trace_id,
+            )
+        )
+        artifact = await session.scalar(stmt)
+        if artifact is None:
+            raise ResourceNotFoundError(
+                message=f"Artifact {artifact_id} not found for trace {trace_id}.",
+                code="artifact_not_found",
+            )
+        return artifact

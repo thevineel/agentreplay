@@ -18,7 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from agentreplay_api.config import APISettings, get_api_settings
 from agentreplay_api.errors import RequestIDMiddleware, register_exception_handlers
 from agentreplay_api.routes.ingestion import router as ingestion_router
+from agentreplay_api.routes.traces import router as traces_router
 from backend.database.session import create_async_db_engine, create_session_maker
+from backend.services.artifacts import ArtifactStore
 
 
 class HealthResponse(BaseModel):
@@ -34,6 +36,7 @@ class ReadinessChecks(BaseModel):
 
     postgres: str
     redis: str
+    s3: str
 
 
 class ReadinessResponse(BaseModel):
@@ -56,10 +59,12 @@ def create_app(settings: APISettings | None = None) -> FastAPI:
             encoding="utf-8",
             decode_responses=True,
         )
+        artifact_store = ArtifactStore()
         application.state.settings = resolved_settings
         application.state.db_engine = db_engine
         application.state.session_maker = session_maker
         application.state.redis = redis_client
+        application.state.artifact_store = artifact_store
         application.state.idempotency_ttl_seconds = resolved_settings.idempotency_ttl_seconds
         application.state.idempotency_lock_ttl_seconds = (
             resolved_settings.idempotency_lock_ttl_seconds
@@ -80,6 +85,7 @@ def create_app(settings: APISettings | None = None) -> FastAPI:
     app.add_middleware(RequestIDMiddleware)
     register_exception_handlers(app)
     app.include_router(ingestion_router)
+    app.include_router(traces_router)
 
     @app.get(
         "/health",
@@ -98,11 +104,12 @@ def create_app(settings: APISettings | None = None) -> FastAPI:
         "/ready",
         response_model=ReadinessResponse,
         tags=["system"],
-        summary="PostgreSQL and Redis readiness probe",
+        summary="PostgreSQL, Redis, and MinIO/S3 readiness probe",
     )
     async def ready(request: Request) -> Response:
         pg_status = "error"
         redis_status = "error"
+        s3_status = "error"
 
         db_engine = cast(AsyncEngine | None, getattr(request.app.state, "db_engine", None))
         if db_engine is not None:
@@ -121,10 +128,17 @@ def create_app(settings: APISettings | None = None) -> FastAPI:
             except RedisError:
                 redis_status = "error"
 
-        all_ready = pg_status == "ok" and redis_status == "ok"
+        artifact_store = cast(
+            ArtifactStore | None,
+            getattr(request.app.state, "artifact_store", None),
+        )
+        if artifact_store is not None and await artifact_store.check_bucket_health():
+            s3_status = "ok"
+
+        all_ready = pg_status == "ok" and redis_status == "ok" and s3_status == "ok"
         payload = ReadinessResponse(
             status="ready" if all_ready else "degraded",
-            checks=ReadinessChecks(postgres=pg_status, redis=redis_status),
+            checks=ReadinessChecks(postgres=pg_status, redis=redis_status, s3=s3_status),
         )
         return JSONResponse(
             status_code=(status.HTTP_200_OK if all_ready else status.HTTP_503_SERVICE_UNAVAILABLE),

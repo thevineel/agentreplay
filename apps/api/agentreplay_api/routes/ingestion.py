@@ -15,6 +15,7 @@ from agentreplay_api.dependencies.idempotency import (
 from agentreplay_api.errors import ErrorResponse
 from agentreplay_contracts.models import Trace as ContractTrace
 from backend.security.api_keys import AuthContext
+from backend.services.artifacts import ArtifactStore
 from backend.services.ingestion import (
     BatchEventsRequest,
     BatchSpansRequest,
@@ -40,9 +41,12 @@ _ERROR_RESPONSES: dict[int | str, dict[str, object]] = {
 }
 
 
-def get_ingestion_service() -> IngestionService:
-    """Provide stateless IngestionService instance."""
-    return IngestionService()
+def get_ingestion_service(request: Request) -> IngestionService:
+    """Provide IngestionService wired with the app's ArtifactStore."""
+    existing_store = getattr(request.app.state, "artifact_store", None)
+    store = existing_store if isinstance(existing_store, ArtifactStore) else ArtifactStore()
+    request.app.state.artifact_store = store
+    return IngestionService(artifact_store=store)
 
 
 @router.post(

@@ -55,6 +55,7 @@ async def api_env() -> AsyncIterator[ApiEnv]:
     suffix = uuid.uuid4().hex[:8]
 
     async with app.router.lifespan_context(app):
+        await app.state.artifact_store.ensure_bucket_exists()
         session_maker: async_sessionmaker[AsyncSession] = app.state.session_maker
 
         async with session_maker() as session, session.begin():
@@ -279,7 +280,7 @@ async def test_health_ready_and_openapi(api_env: ApiEnv) -> None:
     assert ready_resp.status_code == 200
     assert ready_resp.json() == {
         "status": "ready",
-        "checks": {"postgres": "ok", "redis": "ok"},
+        "checks": {"postgres": "ok", "redis": "ok", "s3": "ok"},
     }
 
     openapi_resp = await client.get("/openapi.json")
@@ -287,6 +288,11 @@ async def test_health_ready_and_openapi(api_env: ApiEnv) -> None:
     paths = openapi_resp.json()["paths"]
     for expected_path in (
         "/api/v1/traces",
+        "/api/v1/traces/{trace_id}",
+        "/api/v1/traces/{trace_id}/spans",
+        "/api/v1/traces/{trace_id}/events",
+        "/api/v1/traces/{trace_id}/artifacts",
+        "/api/v1/traces/{trace_id}/artifacts/{artifact_id}",
         "/api/v1/traces/batch",
         "/api/v1/spans",
         "/api/v1/events",

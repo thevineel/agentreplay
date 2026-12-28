@@ -14,8 +14,13 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import Response
 
-from backend.repositories.traces import ConflictError, ResourceNotFoundError
+from backend.repositories.traces import ConflictError, InvalidCursorError, ResourceNotFoundError
 from backend.security.api_keys import SecurityError
+from backend.services.artifacts import (
+    ArtifactIntegrityError,
+    ArtifactNotFoundError,
+    ArtifactStorageError,
+)
 from backend.services.otlp_translator import OTLPTranslationError
 
 _logger = logging.getLogger("agentreplay.api")
@@ -166,6 +171,51 @@ def register_exception_handlers(app: FastAPI) -> None:
         return error_json_response(
             request=request,
             status_code=409,
+            code=exc.code,
+            message=exc.message,
+        )
+
+    @app.exception_handler(InvalidCursorError)
+    async def handle_invalid_cursor(request: Request, exc: InvalidCursorError) -> JSONResponse:
+        return error_json_response(
+            request=request,
+            status_code=422,
+            code=exc.code,
+            message=exc.message,
+        )
+
+    @app.exception_handler(ArtifactNotFoundError)
+    async def handle_artifact_not_found(
+        request: Request,
+        exc: ArtifactNotFoundError,
+    ) -> JSONResponse:
+        return error_json_response(
+            request=request,
+            status_code=404,
+            code=exc.code,
+            message=exc.message,
+        )
+
+    @app.exception_handler(ArtifactIntegrityError)
+    async def handle_artifact_integrity_error(
+        request: Request,
+        exc: ArtifactIntegrityError,
+    ) -> JSONResponse:
+        return error_json_response(
+            request=request,
+            status_code=502,
+            code=exc.code,
+            message=exc.message,
+        )
+
+    @app.exception_handler(ArtifactStorageError)
+    async def handle_artifact_storage_error(
+        request: Request,
+        exc: ArtifactStorageError,
+    ) -> JSONResponse:
+        return error_json_response(
+            request=request,
+            status_code=503,
             code=exc.code,
             message=exc.message,
         )

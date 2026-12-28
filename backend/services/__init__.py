@@ -1,5 +1,15 @@
-"""Domain services for telemetry ingestion and OTLP/OpenInference translation."""
+"""Domain services for telemetry ingestion, S3/MinIO artifacts, and OTLP translation."""
 
+from backend.services.artifacts import (
+    ArtifactIntegrityError,
+    ArtifactNotFoundError,
+    ArtifactRecord,
+    ArtifactStorageError,
+    ArtifactStore,
+    StorageSettings,
+    deterministic_json_bytes,
+    get_storage_settings,
+)
 from backend.services.ingestion import (
     BatchEventsRequest,
     BatchSpansRequest,
@@ -17,6 +27,11 @@ from backend.services.otlp_translator import (
 )
 
 __all__ = [
+    "ArtifactIntegrityError",
+    "ArtifactNotFoundError",
+    "ArtifactRecord",
+    "ArtifactStorageError",
+    "ArtifactStore",
     "BatchEventsRequest",
     "BatchSpansRequest",
     "BatchTracesIngestResponse",
@@ -26,6 +41,9 @@ __all__ = [
     "OTLPTranslationError",
     "OTLPTranslator",
     "SpansIngestResponse",
+    "StorageSettings",
     "TraceIngestResponse",
+    "deterministic_json_bytes",
+    "get_storage_settings",
     "otlp_export_request_model",
 ]
