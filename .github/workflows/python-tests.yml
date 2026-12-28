@@ -28,9 +28,19 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
 
     env:
       DATABASE_URL: postgresql+asyncpg://agentreplay:agentreplay_local_dev@localhost:5432/agentreplay
+      REDIS_URL: redis://localhost:6379/0
 
     steps:
       - name: Checkout repository
@@ -58,4 +68,4 @@ jobs:
           uv run alembic upgrade head
           uv run agentreplay-validate-contracts
           uv run pytest packages/python-sdk/tests/ -v --cov=agentreplay --cov-report=term-missing --cov-fail-under=90
-          uv run pytest backend/tests/ -v
+          uv run pytest backend/tests/ apps/api/tests/ -v

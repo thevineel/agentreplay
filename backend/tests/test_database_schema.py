@@ -34,8 +34,9 @@ from backend.database.models import (
     Trace,
     User,
 )
-from backend.database.seed import LOCAL_ORG_SLUG, LOCAL_PROJECT_SLUG, hash_api_key, seed_local_dev
+from backend.database.seed import LOCAL_ORG_SLUG, LOCAL_PROJECT_SLUG, seed_local_dev
 from backend.database.session import create_async_db_engine, create_session_maker, get_db_session
+from backend.security.api_keys import hash_api_key
 
 
 @pytest.fixture

@@ -18,4 +18,4 @@ dependencies = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["database"]
+packages = ["database", "security", "repositories", "services"]

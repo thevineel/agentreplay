@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -15,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.database.config import DatabaseSettings
 from backend.database.models import ApiKey, Organization, Project
 from backend.database.session import create_async_db_engine, create_session_maker
+from backend.security.api_keys import hash_api_key
 
 LOCAL_ORG_NAME: Final[str] = "Local Workspace"
 LOCAL_ORG_SLUG: Final[str] = "local-workspace"
@@ -39,11 +39,6 @@ class SeedResult:
     created_project: bool
     created_api_key: bool
     raw_api_key: str | None
-
-
-def hash_api_key(raw_key: str) -> str:
-    """Return the cryptographic SHA-256 hex digest of an API key."""
-    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
 
 
 async def seed_local_dev(session: AsyncSession) -> SeedResult:

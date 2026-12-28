@@ -28,7 +28,7 @@ typecheck: typecheck-python typecheck-ts
 
 typecheck-python:
 	@py_targets=""; \
-	for dir in packages/contracts/python/src packages/python-sdk/src packages/replay-engine/src apps/api/src apps/worker/src backend tests; do \
+	for dir in packages/contracts/python/src packages/python-sdk/src packages/replay-engine/src apps/api/agentreplay_api apps/worker/src backend tests; do \
 		if [ -d "$$dir" ] && [ -n "$$(find "$$dir" -name '*.py' -print -quit 2>/dev/null)" ]; then \
 			py_targets="$$py_targets $$dir"; \
 		fi; \
@@ -47,8 +47,8 @@ test: test-python test-ts
 test-python:
 	uv run agentreplay-validate-contracts
 	uv run pytest packages/python-sdk/tests/ --cov=agentreplay --cov-report=term-missing --cov-fail-under=90
-	@if [ -n "$$(find backend/tests tests -name '*.py' -print -quit 2>/dev/null)" ]; then \
-		uv run pytest backend/tests $(if $(wildcard tests/*.py),tests); \
+	@if [ -n "$$(find backend/tests apps/api/tests tests -name '*.py' -print -quit 2>/dev/null)" ]; then \
+		uv run pytest backend/tests apps/api/tests $(if $(wildcard tests/*.py),tests); \
 	fi
 
 test-ts:
